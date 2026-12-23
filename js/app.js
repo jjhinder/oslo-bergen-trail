@@ -1,7 +1,7 @@
 import { decodeRoute, encodeRoute, parseGpx, locate, pointAt, indexAt, toGpx } from './route.js';
 import { planTimes, schedule, etaAt, openAt, oslo, toLocal, fromLocal, clock, dayClock, dateClock, duration, HOUR } from './plan.js';
 import { CPS, SHOPS, HUTS, GEAR, BAGS, RULES, TODO, LEGS, PINK, DEFAULT_START, STAND } from '../data/race.js';
-import { MapView, BASES, SHOE } from './map.js';
+import { MapView, BASES } from './map.js';
 import * as store from './offline.js';
 import { encodePlan, decodePlan, mergePlan } from './share.js';
 
@@ -166,7 +166,7 @@ function range(a, b, done = 0) {
     const shape = drop => `M${x(from)} ${H}` + seg.map(([k, e]) => `L${x(k)} ${Math.min(H, y(e) + drop * (0.6 + 0.4 * Math.sin(k * 19 / span))).toFixed(1)}`).join('') + `L${x(to)} ${H}Z`;
     out += `<g fill="${LEGS[i - 1]}"${past ? ' opacity=".32"' : ''}><path d="${shape(0)}"/><path d="${shape(26)}" fill="#000" opacity=".22"/><path d="${shape(56)}" fill="#000" opacity=".28"/></g>`;
   }
-  const at = done > a && done < b ? `<i class="${(done - a) / span > 0.85 ? 'end' : ''}" style="left:${(done - a) / span * 100}%">${SHOE}</i>` : '';
+  const at = done > a && done < b ? `<i style="left:${(done - a) / span * 100}%"></i>` : '';
   const svg = `<div class="range" aria-hidden="true"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${out}</svg>${at}</div>`;
   if (ranges.size > 40) ranges.clear();
   ranges.set(key, svg);
@@ -317,7 +317,7 @@ const PAGES = {
     if (at && w.at > 0) html += `<section class="hero post main"><p class="top"><span>Am Posten</span><span>km ${num(at.km)}</span></p><h1>${esc(at.name)}</h1>
       ${facts([['Eingecheckt', dayClock(at.arr)], ['Weiter um', dayClock(at.arr + at.stopH * HOUR)], ['Schlaf', at.sleepH ? duration(at.sleepH * HOUR) : 'keiner'], at.carry && ['Mitnehmen', at.carry[0] ? `${num(at.carry[0])} kcal` : 'Rest'], at.cutH && ['Cut-off 2023/25', dayClock(cutoff(at))]])}
       <button class="btn wide" data-act="log" data-arg="${at.id}:dep">Auschecken</button>${undo()}</section>`;
-    html += `<section class="hero ${at && w.at > 0 ? 'then' : 'main'}">${at && w.at > 0 ? '' : top}<p class="nick">${esc(next.title)}</p><h1>${esc(next.name)}</h1>${huge(dist[0], (dist[1] ? '.' + dist[1] : '') + ' km')}${range(from, next.km, w.km)}${ahead}
+    html += `<section class="hero ${at && w.at > 0 ? 'then' : 'main'}">${at && w.at > 0 ? '' : top}<h1>${esc(next.name)}</h1>${huge(dist[0], (dist[1] ? '.' + dist[1] : '') + ' km')}${range(from, next.km, w.km)}${ahead}
       ${at && w.at > 0 ? '' : at ? '<button class="btn wide" data-act="log" data-arg="start:dep">Start!</button>' : `<button class="btn wide" data-act="log" data-arg="${next.id}:arr">${next.id === 'bergen' ? 'Im Ziel!' : `Einchecken in ${esc(next.name)}`}</button>${undo()}`}</section>
       <div class="duo"><button data-act="gps">GPS</button><button data-act="manual">km eingeben</button><button data-act="page" data-arg="share">Teilen</button></div>`;
     const shop = shops.find(s => s.plan && s.km > w.km + 0.2), hut = huts.find(h => h.km > w.km + 0.1);
@@ -335,7 +335,7 @@ const PAGES = {
         <span class="line"><small>km ${num(r.km)}${i ? `, +${num(r.km - prev.km)} km, ↑ ${num(up)} m` : ''}</small><small>${i && !last ? `weiter ${dayClock(r.dep)}` : ''}</small></span></summary>
         <div class="in">${facts([i && ['Nach Plan', dayClock(r.pArr)], i && ['Unterwegs', duration(r.legH * HOUR)], i && !last && ['Stopp', duration(r.dep - r.arr)], r.sleepH && ['Schlaf', `${num(r.sleepH, 1)} h`],
           r.cutH && ['Cut-off 2023/25', dayClock(cutoff(r))], !last && ['Dropbag 2025', r.bag ? 'ja' : 'nein'], r.carry && ['Mitnehmen', r.carry[0] ? `${num(r.carry[0])} kcal` : 'Rest']])}
-        ${r.leg ? `<p><strong>${esc(r.title)}</strong><br>${esc(r.leg)}</p>` : ''}${r.stop ? `<p>${esc(r.stop)}</p>` : ''}
+        ${r.leg ? `<p>${esc(r.leg)}</p>` : ''}${r.stop ? `<p>${esc(r.stop)}</p>` : ''}
         ${customRoute && r.off > 1000 && i && !last ? `<p class="warn">Posten liegt ${offText(r.off)}.</p>` : ''}
         <details class="more"><summary>Ändern</summary><div class="grid">${i ? `<label>Eingecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:arr" value="${l.arr ? toLocal(l.arr) : ''}"></label>` : ''}
         ${last ? '' : `<label>Ausgecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:dep" value="${l.dep ? toLocal(l.dep) : ''}"></label>`}
@@ -636,7 +636,7 @@ const ACT = {
     if (!(km >= 0 && km <= route.total)) return toast(`Bitte eine Zahl zwischen 0 und ${num(route.total)} eingeben.`);
     undoStack = structuredClone(state); state.fix = { km, t: Date.now(), manual: true }; save(); map.setDone(km); $('#sheet').close(); render(true);
   },
-  log(a) { const [id, k] = a.split(':'); undoStack = structuredClone(state); (state.log[id] ??= {})[k] = id === 'start' ? startMs() : Date.now(); if (id === 'start') state.fix = null; save(); refresh(); map.setDone(current().km); $('#sheet').close(); tab = 'now'; page = null; render(); toast(`${id === 'start' ? 'Gestartet' : k === 'arr' ? 'Eeeeeyo! Eingecheckt' : 'Ausgecheckt'} um ${clock(state.log[id][k])}.`); },
+  log(a) { const [id, k] = a.split(':'); undoStack = structuredClone(state); (state.log[id] ??= {})[k] = id === 'start' ? startMs() : Date.now(); if (id === 'start') state.fix = null; save(); refresh(); map.setDone(current().km); $('#sheet').close(); tab = 'now'; page = null; render(); toast(`${id === 'start' ? 'Gestartet' : k === 'arr' ? 'Eingecheckt' : 'Ausgecheckt'} um ${clock(state.log[id][k])}.`); },
   undo() { if (!undoStack) return; $('#toast').hidden = true; state = undoStack; undoStack = null; save(); cpsChanged(); map.setDone(current()?.km ?? 0); render(true); },
   editCp(id) { const c = cps.find(x => x.id === id); sheet(`<h2>Posten ändern</h2><label>Name<input id="cpname" value="${esc(c.name)}"></label><label>Koordinaten (Breite, Länge)<input id="cppos" inputmode="text" value="${c.lat}, ${c.lon}"></label><button class="btn" data-act="saveCp" data-arg="${id}">Speichern</button><button class="btn alt" data-act="resetCp" data-arg="${id}">Zurück auf 2025</button>`); },
   saveCp(id) {

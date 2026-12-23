@@ -27,8 +27,6 @@ function loadMapbox() {
   });
 }
 
-/** Der Schuh zeigt, wo ihr seid. */
-export const SHOE = '<svg class="shoe" viewBox="0 0 34 23" aria-hidden="true"><path d="M3 2.5 11.5 1.5C13 6 16 8 20 9l8 2c3 .8 4.5 2.6 4.5 5H2C1 11 1.5 6.5 3 2.5zM2 18h30.5v1.5c0 1.3-.8 2-2 2H4c-1.3 0-2-.7-2-2z"/><path class="lace" d="m14 8 3-2.5M17.5 9.6l3-2.5M21.5 10.8l2.5-2.3"/></svg>';
 const line = coordinates => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } });
 
 export class MapView {
@@ -132,7 +130,7 @@ export class MapView {
   setMe(p) {
     this.me = p;
     if (!this.ready) return;
-    if (this.meMarker) this.meMarker.setLngLat([p.lon, p.lat]); else this.meMarker = this.add('me', SHOE, p.lat, p.lon);
+    if (this.meMarker) this.meMarker.setLngLat([p.lon, p.lat]); else this.meMarker = this.add('me', '', p.lat, p.lon);
   }
   setCursor(p) {
     if (!this.ready) return;
