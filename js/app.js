@@ -345,7 +345,7 @@ const PAGES = {
 
   offline() {
     const std = plan(14), det = plan(15), have = k => tiles ? k.reduce((n, x) => n + tiles.has(x), 0) : 0;
-    const opt = (z, t, s, k) => { const h = have(k); return `<div class="opt"><strong>${t}</strong><p class="mut">${s} ${num(k.length)} Kacheln, davon ${num(h)} gespeichert.</p>${h === k.length ? '<b class="tag open">vollständig auf dem Handy</b>' : `<button class="btn" data-act="download" data-arg="${z}" ${dl ? 'disabled' : ''}>${h > k.length * 0.05 ? 'Fortsetzen' : 'Herunterladen'}</button>`}</div>`; };
+    const opt = (z, t, s, k) => { const h = have(k); return `<div class="opt"><strong>${t}</strong><p class="mut">${s} ${num(k.length)} Kacheln (ca. ${num(Math.round(k.length * 0.0075) * 10)} MB), davon ${num(h)} gespeichert.</p>${h === k.length ? '<b class="tag open">vollständig auf dem Handy</b>' : `<button class="btn" data-act="download" data-arg="${z}" ${dl ? 'disabled' : ''}>${h > k.length * 0.05 ? 'Fortsetzen' : 'Herunterladen'}</button>`}</div>`; };
     return card('Karte ohne Empfang', `<p>Lädt die norwegische Topokarte entlang der ganzen Route. Macht das zu Hause im WLAN und lasst die App dabei offen. Route, Plan und Listen sind ohnehin immer offline da.</p>
       <div id="dl">${dl ? progress() : ''}</div>${opt(14, 'Standard', 'Reicht zum Wandern.', std)}${opt(15, 'Detail', 'Mehr Wege, Bäche und Höhenlinien. Empfohlen fürs Rennen.', det)}`) +
       card('', `<p class="mut">Mapbox-Karten lassen sich hier nicht herunterladen, sie brauchen Internet. Testet vor der Abreise im Flugmodus, ob alles da ist.</p>${tiles?.size ? '<button class="btn alt" data-act="clearTiles">Gespeicherte Karte löschen</button>' : ''}`);
