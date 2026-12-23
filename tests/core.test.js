@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { decodeRoute, encodeRoute, locate, pointAt, toGpx, parseGpx, utm, segment } from '../js/route.js';
+import { decodeRoute, encodeRoute, locate, pointAt, toGpx, parseGpx, segment } from '../js/route.js';
 import { planTimes, schedule, etaAt, openAt, fromLocal, toLocal, dayClock, HOUR } from '../js/plan.js';
 import { encodePlan, decodePlan, mergePlan } from '../js/share.js';
 import { CPS, SHOPS, HUTS, DEFAULT_START } from '../data/race.js';
@@ -74,11 +74,6 @@ test('GPX und Speicherformat überleben Hin und Zurück', () => {
   assert.throws(() => parseGpx('<gpx></gpx>', 'x'));
   assert.equal(parseGpx("<rtept lon='7' lat='60'/><rtept lon='7.1' lat='60'/>", 'x').lat.length, 2);
 });
-test('UTM für Westnorwegen', () => {
-  const u = utm(60.4039, 5.328); // Bergen, Kontrollwert mit pyproj EPSG:32632
-  assert.equal(u.zone, '32V');
-  assert.ok(Math.abs(u.e - UTM_E) < 2 && Math.abs(u.n - UTM_N) < 2, JSON.stringify(u));
-});
 test('Abschnitt und Punkt', () => {
   const s = segment(route, 101, 145);
   assert.ok(s.length > 100);
@@ -112,4 +107,3 @@ test('Vergessenes Einchecken: Zeiten am nächsten Posten zählen trotzdem', () =
   const r = schedule(route, cps, start, { noresund: { arr: p[1].pArr }, vasstulan: { arr: late } }, null, late);
   assert.equal(r[3].arr, late); assert.equal(r[4].arr - r[4].pArr, HOUR);
 });
-const [UTM_E, UTM_N] = [297757, 6702032];

@@ -1,6 +1,6 @@
-import { decodeRoute, encodeRoute, parseGpx, locate, pointAt, indexAt, toGpx, utm, distM } from './route.js';
+import { decodeRoute, encodeRoute, parseGpx, locate, pointAt, indexAt, toGpx } from './route.js';
 import { planTimes, schedule, etaAt, openAt, oslo, toLocal, fromLocal, clock, dayClock, dateClock, duration, HOUR } from './plan.js';
-import { CPS, SHOPS, HUTS, GEAR, BAGS, TIPS, TODO, DEFAULT_START, STAND } from '../data/race.js';
+import { CPS, SHOPS, HUTS, GEAR, BAGS, RULES, TODO, LEGS, DEFAULT_START, STAND } from '../data/race.js';
 import { MapView, BASES } from './map.js';
 import * as store from './offline.js';
 import { encodePlan, decodePlan, mergePlan } from './share.js';
@@ -14,7 +14,7 @@ const BASE_H = CPS.reduce((n, c) => n + c.legH + c.stopH, 0); // Dauer des Stand
 const EMPTY = { team: '', goal: BASE_H, trial: null, start: DEFAULT_START, log: {}, cp: {}, fix: null, checks: {}, extra: [], notes: {}, done: {} };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let state = { ...structuredClone(EMPTY), ...read('obt-state', {}) };
-let prefs = { token: '', base: 'topo', eco: false, gps: false, welcome: false, ...read('obt-prefs', {}) }; // bleibt nur auf diesem Handy
+let prefs = { token: '', base: 'topo', gps: false, welcome: false, ...read('obt-prefs', {}) }; // bleibt nur auf diesem Handy
 let weather = read('obt-weather', {});
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { toast('Speichern hat nicht geklappt, der Speicher ist voll.'); } };
 const save = () => write('obt-state', state);
@@ -45,6 +45,7 @@ function rebuild() {
 }
 function refresh() {
   rows = schedule(route, cps, startMs(), state.log, state.fix, Date.now());
+  store.setSaving(racing() && tiles?.size > 2000); // im Rennen reicht die gespeicherte Karte, das Netz bleibt still
 }
 const startMs = () => fromLocal(state.start) ?? fromLocal(DEFAULT_START);
 const eta = km => etaAt(route, rows, km);
@@ -102,7 +103,7 @@ let mapStarted = false;
 function startMap() {
   if (mapStarted) return;
   mapStarted = true;
-  showBase(prefs.token && navigator.onLine && !prefs.eco ? prefs.base : 'topo', true).then(() => map.setDone(current()?.km ?? 0));
+  showBase(prefs.token && navigator.onLine && !racing() ? prefs.base : 'topo', true).then(() => map.setDone(current()?.km ?? 0));
 }
 async function showBase(base, quiet) {
   if (base !== 'topo' && !prefs.token) { sheet(tokenHtml()); return; }
@@ -117,15 +118,16 @@ async function showBase(base, quiet) {
 }
 const badge = o => `<b class="tag ${o.state}">${esc(o.text)}</b>`;
 const offText = m => m < 1000 ? `${Math.round(m / 5) * 5} m neben der Route` : `${num(m / 1000, 1)} km neben der Route`;
+const offShort = m => offText(m).replace(' neben der Route', ' abseits');
 function poiHtml(p) {
   if (p.kind === 'cp') {
     const i = cps.findIndex(c => c.id === p.id), c = cps[i], r = rows[i];
-    return `<h2>${esc(c.name)}</h2><p class="mut">km ${num(c.km)} · ${i ? `Ankunft ${dayClock(r.arr)}` : `Start ${dateClock(r.dep)}`}${c.sleepH ? ` · ${num(c.sleepH, 1)} h Schlaf` : ''}${c.bag ? ' · Dropbag' : ''}</p>
-      ${c.stop ? `<p>${esc(c.stop)}</p>` : ''}${racing() && i && where().at == null && i >= where().next ? `<button class="btn" data-act="log" data-arg="${c.id}:arr">Einchecken</button>` : ''}<button class="btn alt" data-act="openCp" data-arg="${c.id}">Im Plan öffnen</button>`;
+    return `<h2>${esc(c.name)}</h2>${facts([['Strecke', `km ${num(c.km)}`], [i ? 'Ankunft' : 'Start', i ? dayClock(r.arr) : dateClock(r.dep)], c.sleepH && ['Schlaf', `${num(c.sleepH, 1)} h`], ['Dropbag', c.bag ? 'ja' : 'nein']])}
+      ${racing() && i && where().at == null && i >= where().next ? `<button class="btn wide" data-act="log" data-arg="${c.id}:arr">Einchecken</button>` : ''}<button class="btn alt" data-act="openCp" data-arg="${c.id}">Im Plan öffnen</button>`;
   }
   const t = eta(p.km);
-  if (p.kind === 'hut') return `<h2>${esc(p.name)}</h2><p class="mut">Hütte · km ${num(p.km)} · ${offText(p.off)}</p><p>${esc(p.note)}</p><p class="mut">Ob offen ist, bitte vorher prüfen. Pausen nur in öffentlich zugänglichen Hütten.</p>`;
-  return `<h2>${esc(p.name)}</h2><p class="mut">km ${num(p.km)} · ${offText(p.off)}</p><p>Ihr seid dort ca. <strong>${dayClock(t)}</strong> ${badge(openAt(p.hours, t))}</p><p>${esc(p.do)}</p>${hoursHtml(p.hours)}`;
+  if (p.kind === 'hut') return `<h2>${esc(p.name)}</h2><p class="mut">Hütte, km ${num(p.km)}, ${offShort(p.off)}</p><p>${esc(p.note)}</p>`;
+  return `<h2>${esc(p.name)}</h2><p class="mut">km ${num(p.km)}, ${offShort(p.off)}</p>${facts([['Ihr seid dort', dayClock(t)], ['Dann', badge(openAt(p.hours, t))]])}<p>${esc(p.do)}</p>${hoursHtml(p.hours)}`;
 }
 const hhmm = x => `${Math.floor(x)}${x % 1 ? ':' + String(Math.round(x % 1 * 60)).padStart(2, '0') : ''}`;
 function hoursHtml(h) {
@@ -136,21 +138,44 @@ function hoursHtml(h) {
   return `<p class="mut">${wk}, Sa ${f(h[6])}, So ${f(h[0])}</p>`;
 }
 function layersHtml() {
-  return `<h2>Karte wählen</h2><div class="list">${Object.entries(BASES).map(([k, b]) =>
+  return `<h2>Karte</h2><div class="list">${Object.entries(BASES).map(([k, b]) =>
     `<button class="row" data-act="base" data-arg="${k}" aria-pressed="${map.base === k}"><span><strong>${b.name}</strong><small>${b.info}</small></span>${map.base === k ? '<i>✓</i>' : ''}</button>`).join('')}</div>
-    ${map.base !== 'topo' ? `<button class="btn alt" data-act="terrain">${map.terrain ? '3D-Gelände ausschalten' : '3D-Gelände einschalten'}</button>` : ''}
-    <button class="btn alt" data-act="page" data-arg="offline">Karte fürs Rennen herunterladen</button>`;
+    ${map.base !== 'topo' ? `<button class="btn alt" data-act="terrain">${map.terrain ? '3D aus' : '3D ein'}</button>` : ''}
+    <button class="btn alt" data-act="page" data-arg="offline">Offline-Karte laden</button>`;
 }
-const tokenHtml = () => `<h2>Mapbox verbinden</h2><p>Mapbox braucht einen persönlichen Schlüssel (Token). Er ist gratis und bleibt nur auf diesem Handy.</p>
-  <ol><li>Auf <a href="https://account.mapbox.com/access-tokens/" target="_blank" rel="noopener">account.mapbox.com</a> anmelden oder registrieren.</li><li>Den «Default public token» kopieren. Er beginnt mit <code>pk.</code></li><li>Hier einfügen.</li></ol>
+const tokenHtml = () => `<h2>Mapbox</h2><p>Den «Default public token» von <a href="https://account.mapbox.com/access-tokens/" target="_blank" rel="noopener">account.mapbox.com</a> kopieren und hier einfügen. Er bleibt auf diesem Handy.</p>
   <label>Token<input id="token" value="${esc(prefs.token)}" placeholder="pk.…" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-  <button class="btn" data-act="saveToken">Speichern und Mapbox zeigen</button>${prefs.token ? '<button class="btn alt" data-act="dropToken">Token entfernen</button>' : ''}`;
+  <button class="btn wide" data-act="saveToken">Speichern</button>${prefs.token ? '<button class="btn alt" data-act="dropToken">Token entfernen</button>' : ''}`;
 
 /* ---------- Höhenprofil ---------- */
+/** Das echte Höhenprofil als Bergkette. Jede Etappe hat ihre Farbe, Zurückgelegtes ist gedämpft. */
+const ranges = new Map();
+function range(a, b, done = 0) {
+  const key = [a, b, done.toFixed(1), cps.map(c => c.km)].join();
+  if (ranges.has(key)) return ranges.get(key);
+  const W = 400, H = 100, span = b - a, step = span / 220, pts = [];
+  for (let km = a; km < b; km += step) pts.push([km, pointAt(route, km).ele]);
+  pts.push([b, pointAt(route, b).ele]);
+  const lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]), lo + 250);
+  const x = km => ((km - a) / span * W).toFixed(1), y = e => H - 16 - (e - lo) / (hi - lo) * (H - 18);
+  let out = '';
+  for (let i = 1; i < cps.length; i++) for (const [f, t, past] of [[cps[i - 1].km, Math.min(cps[i].km, done), 1], [Math.max(cps[i - 1].km, done), cps[i].km, 0]]) {
+    const from = Math.max(a, f), to = Math.min(b, t);
+    if (to - from < 0.05) continue;
+    const seg = [[from, pointAt(route, from).ele], ...pts.filter(p => p[0] > from && p[0] < to), [to, pointAt(route, to).ele]];
+    const shape = drop => `M${x(from)} ${H}` + seg.map(([k, e]) => `L${x(k)} ${Math.min(H, y(e) + drop * (0.6 + 0.4 * Math.sin(k * 19 / span))).toFixed(1)}`).join('') + `L${x(to)} ${H}Z`;
+    out += `<g fill="${LEGS[i - 1]}"${past ? ' opacity=".32"' : ''}><path d="${shape(0)}"/><path d="${shape(26)}" fill="#000" opacity=".22"/><path d="${shape(56)}" fill="#000" opacity=".28"/></g>`;
+  }
+  const at = done > a && done < b ? `<i style="left:${(done - a) / span * 100}%"></i>` : '';
+  const svg = `<div class="range" aria-hidden="true"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${out}</svg>${at}</div>`;
+  if (ranges.size > 40) ranges.clear();
+  ranges.set(key, svg);
+  return svg;
+}
 function legChips() {
   const all = win[0] === 0 && win[1] === route.total;
   $('#legs').innerHTML = `<button data-act="leg" data-arg="0" aria-pressed="${all}">Alles</button>` + cps.slice(1).map((c, i) =>
-    `<button data-act="leg" data-arg="${i + 1}" aria-pressed="${!all && win[0] === cps[i].km && win[1] === c.km}">${esc(cps[i].short)}–${esc(c.short)}</button>`).join('');
+    `<button style="--c:${LEGS[i]}" data-act="leg" data-arg="${i + 1}" aria-pressed="${!all && win[0] === cps[i].km && win[1] === c.km}">${esc(cps[i].short)}–${esc(c.short)}</button>`).join('');
 }
 function draw() {
   const cv = $('#chart'), W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
@@ -163,12 +188,17 @@ function draw() {
   let lo = Infinity, hi = -Infinity;
   for (let i = i0; i <= i1; i++) { lo = Math.min(lo, route.ele[i]); hi = Math.max(hi, route.ele[i]); }
   const span = Math.max(hi - lo, 100), y = e => H - 4 - (e - lo) / span * (H - top - 6);
-  g.beginPath(); g.moveTo(0, H);
-  for (let px = 0; px <= W; px++) g.lineTo(px, y(pointAt(route, a + px / W * (b - a)).ele));
-  g.lineTo(W, H); g.closePath(); g.fillStyle = col('--hill'); g.fill();
-  const cur = current();
-  if (cur && cur.km > a) { g.save(); g.clip(); g.fillStyle = col('--hill-done'); g.fillRect(0, 0, x(cur.km), H); g.restore(); }
-  g.font = '600 11px system-ui'; g.fillStyle = col('--mut'); g.strokeStyle = col('--rule'); g.lineWidth = 1;
+  const cur = current(), done = cur?.km ?? 0;
+  for (let i = 1; i < cps.length; i++) {
+    const x0 = Math.max(0, x(cps[i - 1].km)), x1 = Math.min(W, x(cps[i].km));
+    if (x1 <= x0) continue;
+    g.beginPath(); g.moveTo(x0, H);
+    for (let px = x0; px < x1; px++) g.lineTo(px, y(pointAt(route, a + px / W * (b - a)).ele));
+    g.lineTo(x1, y(pointAt(route, a + x1 / W * (b - a)).ele)); g.lineTo(x1, H); g.closePath();
+    g.fillStyle = LEGS[i - 1]; g.fill();
+  }
+  if (done > a) { g.fillStyle = '#000a'; g.fillRect(0, 0, x(done), H); }
+  g.font = '600 12px "Schibsted Grotesk", system-ui'; g.fillStyle = col('--mut'); g.strokeStyle = col('--rule'); g.lineWidth = 1;
   let lastLabel = -99;
   for (const c of cps) if (c.km >= a - 0.01 && c.km <= b + 0.01) {
     const px = Math.max(0.5, Math.min(W - 0.5, x(c.km)));
@@ -176,10 +206,10 @@ function draw() {
     const w = g.measureText(c.short).width, tx = Math.max(0, Math.min(W - w, px - w / 2));
     if (tx > lastLabel + 4) { g.fillText(c.short, tx, 11); lastLabel = tx + w; }
   }
-  g.fillStyle = col('--water');
+  g.fillStyle = '#fff';
   for (const s of shops) if (s.plan && s.km > a && s.km < b) { g.beginPath(); g.arc(x(s.km), y(pointAt(route, s.km).ele) - 5, 3, 0, 7); g.fill(); }
   const mark = (km, c) => { const p = pointAt(route, km); g.strokeStyle = g.fillStyle = c; g.lineWidth = 2; g.beginPath(); g.moveTo(x(km), top); g.lineTo(x(km), H); g.stroke(); g.beginPath(); g.arc(x(km), y(p.ele), 4, 0, 7); g.fill(); };
-  if (cursorKm != null && cursorKm >= a && cursorKm <= b) mark(cursorKm, col('--red'));
+  if (cursorKm != null && cursorKm >= a && cursorKm <= b) mark(cursorKm, '#fff');
   readout();
 }
 function readout() {
@@ -255,184 +285,145 @@ function follow() {
 const autoGps = () => { if (prefs.gps && racing() && !document.hidden) startGps(true); };
 
 /* ---------- Seiten ---------- */
-const card = (title, body, cls = '') => `<div class="card ${cls}">${title ? `<h2>${title}</h2>` : ''}${body}</div>`;
+const sect = (title, body, cls = '') => `<section class="${cls}">${title ? `<h2>${title}</h2>` : ''}${body}</section>`;
 const facts = list => `<dl class="facts">${list.filter(Boolean).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+const huge = (n, unit) => `<p class="huge">${n}<small>${unit}</small></p>`;
+const line = (act, arg, title, info, right = '') => `<button class="row" data-act="${act}" data-arg="${esc(arg)}"><span><strong>${title}</strong>${info ? `<small>${info}</small>` : ''}</span>${right}</button>`;
+const box = (key, text, small = '', extra = '') => `<label class="check"><input type="checkbox" data-change="check" data-arg="${esc(key)}" ${state.checks[key] ? 'checked' : ''}><span>${esc(text)}${small ? `<small>${esc(small)}</small>` : ''}</span>${extra}</label>`;
 function deltaText(ms) {
-  if (Math.abs(ms) < 5 * 60e3) return '<b class="tag open">nach Plan</b>';
-  return ms > 0 ? `<b class="tag soon">${duration(ms)} später</b>` : `<b class="tag open">${duration(ms)} früher</b>`;
+  if (Math.abs(ms) < 5 * 60e3) return '<b class="tag open">im Plan</b>';
+  return ms > 0 ? `<b class="tag soon">+${duration(ms)}</b>` : `<b class="tag open">−${duration(ms)}</b>`;
 }
 const cutoff = r => r.cutH == null ? null : startMs() + r.cutH * HOUR;
+const packed = () => { const must = GEAR.flatMap(([, l]) => l).filter(g => g[1]); return [must.filter(g => state.checks[gearKey(g)]).length, must.length]; };
 
-function strip(km) {
-  return `<div class="strip" aria-hidden="true"><i style="width:${km / route.total * 100}%"></i>${cps.map(c => `<u style="left:${c.km / route.total * 100}%"></u>`).join('')}</div>`;
-}
 const PAGES = {
   now() {
-    const w = where(), now = Date.now(), start = startMs(), cur = w.cur, next = rows[w.next];
-    const trial = state.trial ? card('', '<p><strong>Testlauf.</strong> Probiert alles aus, eure echten Zeiten bleiben unberührt.</p><button class="btn alt" data-act="endTrial">Testlauf beenden</button>', 'trial') : '';
-    if (w.finished) return trial + card('Im Ziel', `<p class="big">${duration(state.log.bergen.arr - (state.log.start?.dep ?? start))}</p><p>Oslo–Bergen, ${num(route.total)} km. Gratulation${state.team ? `, ${esc(state.team)}` : ' euch beiden'}!</p>${undo()}`);
+    const w = where(), now = Date.now(), start = startMs(), next = rows[w.next];
+    const trial = state.trial ? '<div class="trial"><strong>Testlauf</strong><button data-act="endTrial">Beenden</button></div>' : '';
+    if (w.finished) return trial + `<section class="hero"><p class="top"><span>${state.team ? `Gratulation, ${esc(state.team)}` : 'Gratulation'}</span></p><h1>Bergen</h1>${huge(duration(state.log.bergen.arr - (state.log.start?.dep ?? start)), '')}${range(0, route.total)}${undo()}</section>`;
     if (!racing()) {
-      const gear = GEAR.flatMap(([, l]) => l).filter(g => g[1]), ready = gear.filter(g => state.checks[gearKey(g)]).length;
-      return card(state.team ? esc(state.team) : 'Bis zum Start', `<p class="big">${Math.ceil((start - now) / 864e5)} Tage</p><p class="mut">Start ${dateClock(start)}, Ziel ${dateClock(rows.at(-1).pArr)}. Norwegische Zeit.</p><div class="btns"><button class="btn alt" data-act="page" data-arg="team">Duo und Zielzeit</button><button class="btn alt" data-act="page" data-arg="share">Im Duo teilen</button></div>`) +
-        card('Vor dem Rennen', TODO.map(([k, t, d]) => `<label class="check"><input type="checkbox" data-change="check" data-arg="todo:${k}" ${state.checks['todo:' + k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')) +
-        card('Vorbereiten', `<div class="list"><button class="row" data-act="page" data-arg="gear"><span><strong>Packliste</strong><small>${ready} von ${gear.length} Pflichtteilen gepackt</small></span><i>›</i></button>
-          <button class="row" data-act="page" data-arg="offline"><span><strong>Offline-Karte</strong><small>${tiles?.size ? `${num(tiles.size)} Kacheln gespeichert` : 'noch nicht geladen'}</small></span><i>›</i></button></div>`) +
-        card('Schon mal ausprobieren', '<p>Im Testlauf startet das Rennen jetzt. So seht ihr, wie Ein- und Auschecken funktioniert.</p><button class="btn" data-act="trial">Testlauf starten</button>');
+      return `<section class="hero"><p class="top"><span>${state.team ? esc(state.team) : `${num(route.total)} km`}</span><span>${dateClock(start)}</span></p><h1>Oslo–Bergen</h1>${huge(Math.ceil((start - now) / 864e5), 'Tage')}${range(0, route.total)}
+        ${facts([['Zielzeit', `${num(state.goal / 24, 1)} Tage`], ['Bergen', dayClock(rows.at(-1).pArr)], ['Aufstieg', `${num(route.up.at(-1))} m`]])}</section>
+        <div class="duo"><button data-act="page" data-arg="team">Zielzeit</button><button data-act="page" data-arg="share">Teilen</button><button data-act="trial">Testlauf</button></div>` +
+        sect('Bis zum Start', TODO.map(([k, t, d]) => box('todo:' + k, t, d)).join(''));
     }
-    const p = pointAt(route, w.km), q = pointAt(route, next.km), cut = cutoff(next), at = w.at != null ? rows[w.at] : null;
+    const p = pointAt(route, w.km), q = pointAt(route, next.km), cut = cutoff(next), at = w.at != null ? rows[w.at] : null, from = cps[w.next - 1].km;
+    const top = `<p class="top"><span>km ${num(w.km, 1)} von ${num(route.total)}</span><span>Bergen ${dayClock(rows.at(-1).arr)}</span></p>`;
+    const ahead = facts([['Ankunft', dayClock(next.arr)], ['Plan', deltaText(next.arr - next.pArr)], ['Aufstieg', `${num(q.up - p.up)} m`],
+      cut && ['Bis Cut-off 2023/25', cut > next.arr ? duration(cut - next.arr) : `<b class="tag closed">${duration(cut - next.arr)} zu spät</b>`]]);
+    const dist = num(Math.max(0, next.km - w.km), 1).split('.');
     let html = trial;
-    if (at && w.at > 0) html += card(`Am Posten ${esc(at.name)}`,
-      facts([['Eingecheckt', dayClock(at.arr)], ['Weiter nach Plan', dayClock(Math.max(at.arr + at.stopH * HOUR, at.arr))], ['Geplanter Schlaf', at.sleepH ? duration(at.sleepH * HOUR) : 'keiner'], at.cutH && ['Cut-off 2023/25', dayClock(cutoff(at))]]) +
-      `<button class="btn wide" data-act="log" data-arg="${at.id}:dep">Auschecken und weiter</button>${undo()}
-      <details class="more"><summary>Ablauf und Essen</summary><ol>${TIPS.station.map(t => `<li>${t}</li>`).join('')}</ol><p><strong>Mitnehmen pro Person:</strong> ${esc(at.carry)}</p></details>`, 'main');
-    else if (at) html += card('Bereit', `<p>Tippt, sobald ihr unterwegs seid. Gezählt wird ab ${clock(start)}, der offiziellen Startzeit.</p><button class="btn wide" data-act="log" data-arg="start:dep">Start!</button>`, 'main');
-    html += card(`${at ? 'Danach' : 'Nächster Posten'}: ${esc(next.name)}`,
-      `<p class="big">${num(Math.max(0, next.km - w.km), 1)} km</p>` + facts([['Ankunft', dayClock(next.arr)], ['Gegenüber Plan', deltaText(next.arr - next.pArr)], ['Aufstieg', `${num(q.up - p.up)} m`], ['Abstieg', `${num(q.down - p.down)} m`],
-        cut && ['Puffer zum Cut-off 2023/25', cut - next.arr > 0 ? duration(cut - next.arr) : `<b class="tag closed">${duration(cut - next.arr)} zu spät</b>`]]) +
-      (at ? '' : `<button class="btn wide" data-act="log" data-arg="${next.id}:arr">${next.id === 'bergen' ? 'Im Ziel!' : `Einchecken in ${esc(next.name)}`}</button>${undo()}`) +
-      (next.leg ? `<details class="more"><summary>So ist der Abschnitt</summary><p>${esc(next.leg)}</p></details>` : ''), at ? '' : 'main');
-    const shop = shops.find(s => s.plan && s.km > w.km + 0.2), hut = huts.find(h => h.km > w.km + 0.1), back = huts.filter(h => h.km <= w.km + 0.1).at(-1);
-    const near = (label, s, extra = '') => s ? `<button class="row" data-act="poi" data-arg="${esc(s.id)}"><span><strong>${label}: ${esc(s.name)}</strong><small>${s.km >= w.km ? `in ${num(s.km - w.km, 1)} km, ca. ${dayClock(eta(s.km))}` : `${num(w.km - s.km, 1)} km zurück`}</small></span>${extra}</button>` : '';
-    html += card('Wo ihr seid', `<p><strong>km ${num(w.km, 1)}</strong> von ${num(route.total)}</p>${strip(w.km)}<p class="mut">${cur ? `${cur.src}, ${dayClock(cur.t)}` : 'Noch keine Position'}</p>
-      <div class="btns"><button class="btn alt" data-act="gps">Position bestimmen</button><button class="btn alt" data-act="manual">km eingeben</button><button class="btn alt" data-act="page" data-arg="share">Im Duo teilen</button></div>`);
-    return html + card('In der Nähe', `<div class="list">${near('Essen', shop, shop && badge(openAt(shop.hours, eta(shop.km))))}${near('Hütte voraus', hut)}${near('Hütte zurück', back)}</div>`);
+    if (at && w.at > 0) html += `<section class="hero post main"><p class="top"><span>Am Posten</span><span>km ${num(at.km)}</span></p><h1>${esc(at.name)}</h1>
+      ${facts([['Eingecheckt', dayClock(at.arr)], ['Weiter um', dayClock(at.arr + at.stopH * HOUR)], ['Schlaf', at.sleepH ? duration(at.sleepH * HOUR) : 'keiner'], at.carry && ['Mitnehmen', at.carry[0] ? `${num(at.carry[0])} kcal` : 'Rest'], at.cutH && ['Cut-off 2023/25', dayClock(cutoff(at))]])}
+      <button class="btn wide" data-act="log" data-arg="${at.id}:dep">Auschecken</button>${undo()}</section>`;
+    html += `<section class="hero ${at && w.at > 0 ? 'then' : 'main'}">${at && w.at > 0 ? '' : top}<h1>${esc(next.name)}</h1>${huge(dist[0], (dist[1] ? '.' + dist[1] : '') + ' km')}${range(from, next.km, w.km)}${ahead}
+      ${at && w.at > 0 ? '' : at ? '<button class="btn wide" data-act="log" data-arg="start:dep">Start!</button>' : `<button class="btn wide" data-act="log" data-arg="${next.id}:arr">${next.id === 'bergen' ? 'Im Ziel!' : `Einchecken in ${esc(next.name)}`}</button>${undo()}`}</section>
+      <div class="duo"><button data-act="gps">GPS</button><button data-act="manual">km eingeben</button><button data-act="page" data-arg="share">Teilen</button></div>`;
+    const shop = shops.find(s => s.plan && s.km > w.km + 0.2), hut = huts.find(h => h.km > w.km + 0.1);
+    const near = (s, extra = '') => s ? line('poi', s.id, esc(s.name), `in ${num(s.km - w.km, 1)} km, ${dayClock(eta(s.km))}`, extra) : '';
+    return html + (shop || hut ? sect('Voraus', near(shop, shop && badge(openAt(shop.hours, eta(shop.km)))) + near(hut, '<small>Hütte</small>')) : '');
   },
 
   plan() {
-    return card('', `<p>Ziel in Bergen: <strong>${dateClock(rows.at(-1).arr)}</strong>, nach ${duration(rows.at(-1).arr - rows[0].dep)}</p>${lateHtml()}<button class="btn alt" data-act="page" data-arg="team">Zielzeit und Start ändern</button>`) +
-      rows.map((r, i) => {
-        const l = state.log[r.id] || {}, prev = rows[i - 1], last = i === rows.length - 1;
-        const up = i ? pointAt(route, r.km).up - pointAt(route, prev.km).up : 0, stay = r.dep - r.arr;
-        return `<details class="card cprow ${l.arr || l.dep ? 'past' : ''}" id="cp-${r.id}"><summary><span class="sign">${esc(r.short)}</span>
-          <span class="grow"><strong>${esc(r.name)}</strong><small>km ${num(r.km)}${i ? `<br>+${num(r.km - prev.km)} km, ↑ ${num(up)} m` : ''}</small></span>
-          <span class="times"><strong>${dayClock(i ? r.arr : r.dep)}</strong><small>${i && !last ? `weiter ${dayClock(r.dep)}` : i ? 'Ziel' : 'Start'}</small></span></summary>
-          ${i ? `<p>${esc(r.leg)}</p>` : ''}${r.stop && !last ? `<p><strong>Am Posten:</strong> ${esc(r.stop)}</p>` : ''}
-          ${facts([i && ['Nach Plan', dayClock(r.pArr)], i && ['Unterwegs', duration(r.legH * HOUR)], i && !last && ['Stopp', duration(stay)], r.sleepH && ['Schlaf', `${num(r.sleepH, 1)} h`],
-            r.cutH && ['Cut-off 2023/25', dayClock(cutoff(r))], !last && ['Dropbag 2025', r.bag ? 'ja' : 'nein']])}
-          ${r.carry ? `<p><strong>Mitnehmen pro Person:</strong> ${esc(r.carry)}</p>` : ''}
-          ${customRoute && r.off > 1000 && i && !last ? `<p class="warn">Der Posten liegt ${offText(r.off)}. Koordinaten anpassen.</p>` : ''}
-          <details class="more"><summary>Zeiten und Notizen ändern</summary><div class="grid">${i ? `<label>Eingecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:arr" value="${l.arr ? toLocal(l.arr) : ''}"></label>` : ''}
-          ${last ? '' : `<label>Ausgecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:dep" value="${l.dep ? toLocal(l.dep) : ''}"></label>`}
-          ${i ? `<label>Stunden unterwegs<input type="number" inputmode="decimal" min="0.5" max="60" step="any" data-change="cp" data-arg="${r.id}:legH" value="${+r.legH.toFixed(2)}"></label>` : ''}
-          ${i && !last ? `<label>Stunden Stopp<input type="number" inputmode="decimal" min="0" max="24" step="any" data-change="cp" data-arg="${r.id}:stopH" value="${+r.stopH.toFixed(2)}"></label>
-` : ''}</div>
-          <label>Notizen<textarea rows="2" data-change="note" data-arg="${r.id}">${esc(state.notes[r.id])}</textarea></label></details>
-          <div class="btns">${i ? `<button class="btn alt" data-act="legMap" data-arg="${i}">Abschnitt auf der Karte</button>` : ''}${i && !last ? `<button class="btn alt" data-act="editCp" data-arg="${r.id}">Posten ändern</button>` : ''}</div></details>`;
-      }).join('') + card('Wenn etwas schiefläuft', `<ul>${TIPS.planB.map(t => `<li>${t}</li>`).join('')}</ul>`);
+    const done = current()?.km ?? 0;
+    return lateHtml() + rows.map((r, i) => {
+      const l = state.log[r.id] || {}, prev = rows[i - 1], last = i === rows.length - 1;
+      const up = i ? pointAt(route, r.km).up - pointAt(route, prev.km).up : 0;
+      return `<details class="cp ${l.arr || l.dep ? 'past' : ''}" id="cp-${r.id}"><summary>${i ? range(prev.km, r.km, done) : ''}
+        <span class="line"><strong>${esc(r.name)}</strong><b>${dayClock(i ? r.arr : r.dep)}</b></span>
+        <span class="line"><small>km ${num(r.km)}${i ? `, +${num(r.km - prev.km)} km, ↑ ${num(up)} m` : ''}</small><small>${i && !last ? `weiter ${dayClock(r.dep)}` : ''}</small></span></summary>
+        <div class="in">${facts([i && ['Nach Plan', dayClock(r.pArr)], i && ['Unterwegs', duration(r.legH * HOUR)], i && !last && ['Stopp', duration(r.dep - r.arr)], r.sleepH && ['Schlaf', `${num(r.sleepH, 1)} h`],
+          r.cutH && ['Cut-off 2023/25', dayClock(cutoff(r))], !last && ['Dropbag 2025', r.bag ? 'ja' : 'nein'], r.carry && ['Mitnehmen', r.carry[0] ? `${num(r.carry[0])} kcal` : 'Rest']])}
+        ${r.leg ? `<p>${esc(r.leg)}</p>` : ''}${r.stop ? `<p>${esc(r.stop)}</p>` : ''}
+        ${customRoute && r.off > 1000 && i && !last ? `<p class="warn">Posten liegt ${offText(r.off)}.</p>` : ''}
+        <details class="more"><summary>Ändern</summary><div class="grid">${i ? `<label>Eingecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:arr" value="${l.arr ? toLocal(l.arr) : ''}"></label>` : ''}
+        ${last ? '' : `<label>Ausgecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:dep" value="${l.dep ? toLocal(l.dep) : ''}"></label>`}
+        ${i ? `<label>Stunden unterwegs<input type="number" inputmode="decimal" min="0.5" max="60" step="any" data-change="cp" data-arg="${r.id}:legH" value="${+r.legH.toFixed(2)}"></label>` : ''}
+        ${i && !last ? `<label>Stunden Stopp<input type="number" inputmode="decimal" min="0" max="24" step="any" data-change="cp" data-arg="${r.id}:stopH" value="${+r.stopH.toFixed(2)}"></label>` : ''}</div>
+        <label>Notizen<textarea rows="2" data-change="note" data-arg="${r.id}">${esc(state.notes[r.id])}</textarea></label>
+        ${i && !last ? `<button class="btn alt" data-act="editCp" data-arg="${r.id}">Posten verschieben</button>` : ''}</details>
+        ${i ? `<button class="btn alt" data-act="legMap" data-arg="${i}">Auf der Karte</button>` : ''}</div></details>`;
+    }).join('') + '<section><button class="btn alt" data-act="page" data-arg="team">Zielzeit, Schlaf und Start</button></section>';
   },
 
   food() {
-    const w = where(), item = s => { const t = eta(s.km), gone = s.km < w.km - 0.5; return `<button class="row ${gone ? 'gone' : ''}" data-act="poi" data-arg="${s.id}"><span><strong>${esc(s.name)}</strong><small>km ${num(s.km)} · ${gone ? 'vorbei' : `ca. ${dayClock(t)}`} · ${offText(s.off).replace(' neben der Route', '')}</small></span>${gone ? '' : badge(openAt(s.hours, t))}</button>`; };
-    return card('Geplante Stopps', `<p class="mut">Offen oder zu gilt für eure voraussichtliche Ankunft.</p><div class="list">${shops.filter(s => s.plan).map(item).join('')}</div>`) +
-      card('Mitnehmen pro Person', `<p class="mut">Gerechnet mit 250–300 kcal pro Stunde.</p><div class="list">${cps.filter(c => c.carry).map(c => `<div class="row"><span><strong>Ab ${esc(c.name)}${c.bag ? '' : ' (kein Dropbag)'}</strong><small>${esc(c.carry)}</small></span></div>`).join('')}</div>`) +
-      card('Weitere Läden', `<div class="list">${shops.filter(s => !s.plan).map(item).join('')}</div>`) +
-      card('Regeln', `<ul class="rules">${TIPS.rules.map(([k, t]) => `<li class="${k}"><b>${{ ok: 'Ja', nein: 'Nein', frage: 'Offen' }[k]}</b>${t}</li>`).join('')}</ul><ul>${TIPS.must.map(t => `<li>${t}</li>`).join('')}</ul><p class="mut">Reglement Stand 31. März 2026. <a href="https://oslobergentrail.com/en/event_en/terms_en" target="_blank" rel="noopener">Original lesen</a></p>`) +
-      card('', `<p class="mut">Öffnungszeiten: Stand Dezember 2026. Bitte im Juni 2027 nochmals prüfen.</p>`);
+    const w = where(), item = s => { const t = eta(s.km), gone = s.km < w.km - 0.5; return `<div class="${gone ? 'gone' : ''}">${line('poi', s.id, esc(s.name), `km ${num(s.km)}, ${offShort(s.off)}`, `<span class="right"><strong>${gone ? 'vorbei' : dayClock(t)}</strong>${gone ? '' : badge(openAt(s.hours, t))}</span>`)}</div>`; };
+    return sect('Stopps', shops.filter(s => s.plan).map(item).join('')) +
+      sect('Rucksack pro Person', cps.map((c, i) => c.carry?.[0] ? `<div class="kcal" style="--c:${LEGS[i]}"><b>${num(c.carry[0])}</b><span><strong>ab ${esc(c.name)}</strong><small>${esc(c.carry[1])}</small></span></div>` : '').join('')) +
+      sect('Weitere Läden', shops.filter(s => !s.plan).map(item).join('') + '<p class="mut">Öffnungszeiten Stand Dezember 2026</p>');
   },
 
   more() {
-    const go = (k, t, s) => `<button class="row" data-act="page" data-arg="${k}"><span><strong>${t}</strong><small>${s}</small></span><i>›</i></button>`;
-    return card('', `<div class="list">${go('sos', 'Notfall', 'Nummern, Koordinaten, nächste Hütte')}${go('gear', 'Packliste', 'Ausrüstung und Dropbags zum Abhaken')}${go('weather', 'Wetter', 'Vorhersage pro Posten zur Ankunftszeit')}${go('offline', 'Offline-Karte', tiles?.size ? `${num(tiles.size)} Kacheln gespeichert` : 'Vor dem Rennen im WLAN laden')}${go('team', 'Duo und Zielzeit', state.team ? esc(state.team) : 'Namen, Zielzeit, Start')}${go('share', 'Im Duo teilen', 'Plan per QR-Code oder Link übernehmen')}${go('power', 'Akku sparen', prefs.eco ? 'Stromsparmodus ist an' : 'Stromsparmodus und Tipps')}${go('files', 'Route und Daten', 'GPX für die Garmin, neue Route, Sicherung')}
-      <button class="row" data-act="token"><span><strong>Mapbox</strong><small>${prefs.token ? 'verbunden' : 'Token eintragen'}</small></span><i>›</i></button></div>`) +
-      card('Links', `<div class="list"><a class="row" href="https://langtoglengelive.com/" target="_blank" rel="noopener"><span><strong>Live-Seite des Veranstalters</strong><small>Tracking, Neuigkeiten, Resultate</small></span><i>›</i></a>
-      <a class="row" href="https://oslobergentrail.com/en/event_en/" target="_blank" rel="noopener"><span><strong>Oslo Bergen Trail</strong><small>Ausschreibung und Reglement</small></span><i>›</i></a></div>`) +
-      card('', `<p class="mut">Route: ${esc(route.name)}, ${num(route.total)} km, ${num(route.up.at(-1))} Hm. Renndaten Stand ${STAND}. Die Route 2027 ist noch nicht veröffentlicht. Diese App ersetzt weder Papierkarte noch Kompass.</p>
-      <p class="mut">Karten © Kartverket (CC BY 4.0) und Mapbox. Läden und Hütten © OpenStreetMap-Mitwirkende (ODbL). Wetter: MET Norway (CC BY 4.0).</p>`);
+    const go = (k, t, s) => `<button class="row big" data-act="page" data-arg="${k}"><strong>${t}</strong><small>${s}</small></button>`, [n, all] = packed();
+    return `<section>${go('gear', 'Packliste', `${n} / ${all}`)}${go('weather', 'Wetter', weather.t ? dayClock(weather.t) : '')}${go('offline', 'Offline-Karte', tiles?.size ? 'geladen' : 'fehlt')}${go('team', 'Duo und Zielzeit', `${num(state.goal / 24, 1)} Tage`)}${go('share', 'Teilen', 'QR, Link')}${go('files', 'Route und Daten', 'GPX')}${go('rules', 'Regeln', '')}
+      <button class="row big" data-act="token"><strong>Mapbox</strong><small>${prefs.token ? 'verbunden' : 'Token'}</small></button></section>
+      <section class="foot"><p><a href="https://langtoglengelive.com/" target="_blank" rel="noopener">Live-Tracking</a> <a href="https://oslobergentrail.com/en/event_en/" target="_blank" rel="noopener">Veranstalter</a></p>
+      <p>${esc(route.name)}, ${num(route.total)} km. Daten Stand ${STAND}. Kein Ersatz für Papierkarte und Kompass.</p><p>© Kartverket (CC BY 4.0), Mapbox, OpenStreetMap-Mitwirkende (ODbL), MET Norway (CC BY 4.0)</p></section>`;
+  },
+
+  rules() {
+    return sect('', RULES.map(([k, t]) => `<div class="rule"><b class="tag ${k ? 'open' : k === false ? 'closed' : 'soon'}">${k ? 'Ja' : k === false ? 'Nein' : 'Offen'}</b><span>${t}</span></div>`).join('') +
+      '<p class="mut">Stand 31. März 2026. <a href="https://oslobergentrail.com/en/event_en/terms_en" target="_blank" rel="noopener">Ganzes Reglement</a></p>');
   },
 
   team() {
-    return card('Euer Duo', `<label>Namen<input data-change="team" value="${esc(state.team)}" placeholder="z. B. Kari & Ola" autocomplete="off"></label><p class="mut">Bleibt auf diesem Handy, ausser ihr teilt den Plan.</p>`) +
-      card('Zielzeit', goalHtml()) +
-      card('Schlaf pro Posten', `<p class="mut">Höchstens 4 h Bett pro Posten sind erlaubt.</p>${cps.slice(1, -1).map(c => `<label class="pick"><span>${esc(c.name)}</span><select data-change="sleep" data-arg="${c.id}">${Array.from({ length: 9 }, (_, k) => k / 2).map(h => `<option value="${h}" ${h === Math.round(c.sleepH * 2) / 2 ? 'selected' : ''}>${h ? `${num(h, h % 1 ? 1 : 0)} h` : 'kein'}</option>`).join('')}</select></label>`).join('')}`) +
-      card('Start', `<label>Norwegische Zeit<input type="datetime-local" data-change="start" value="${esc(state.start)}"></label><p class="mut">2023 und 2025 war der Start am Donnerstag um 08:00. Für 2027 ist er noch nicht bestätigt.</p>`);
+    return sect('', goalHtml()) +
+      sect('Schlaf', cps.slice(1, -1).map(c => `<label class="pick"><span>${esc(c.name)}</span><select data-change="sleep" data-arg="${c.id}">${Array.from({ length: 9 }, (_, k) => k / 2).map(h => `<option value="${h}" ${h === Math.round(c.sleepH * 2) / 2 ? 'selected' : ''}>${h ? `${num(h, h % 1 ? 1 : 0)} h` : 'kein'}</option>`).join('')}</select></label>`).join('')) +
+      sect('Duo', `<label>Namen<input data-change="team" value="${esc(state.team)}" placeholder="Kari & Ola" autocomplete="off"></label>
+        <label>Start, norwegische Zeit (2027 noch nicht bestätigt)<input type="datetime-local" data-change="start" value="${esc(state.start)}"></label>`);
   },
 
   share() {
-    const link = shareLink();
-    return card('Vom anderen Handy übernehmen', `<p>Übernimmt Zielzeit, Start, eigene Zeiten und Notizen. Danach arbeitet jedes Handy für sich.</p><button class="btn wide" data-act="scan">QR-Code scannen</button>
-        <details class="more"><summary>Link oder Code einfügen</summary><label>Aus der Nachricht kopieren<input id="code" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://… oder Code"></label><button class="btn" data-act="paste">Übernehmen</button></details>`) +
-      card('Dieses Handy zeigen', `<p>In der App des anderen Handys <strong>QR-Code scannen</strong> antippen. Das geht ohne Empfang.</p><div id="qr"></div>
-        <button class="btn alt" data-act="sendLink">Link senden</button><p class="mut">Einchecken tut jeder auf dem eigenen Handy. Wollt ihr den Stand abgleichen, scannt einfach nochmals. Wer den Link hat, sieht Plan, Stand und Notizen.</p>`) +
-      (link.short ? '<p class="mut">Die Notizen sind zu lang für den QR-Code, sie gehen nur über den Link mit.</p>' : '');
-  },
-
-  power() {
-    return card('Stromsparmodus', `<label class="check plain"><input type="checkbox" data-change="eco" ${prefs.eco ? 'checked' : ''}><span>Einschalten<small>Schwarzer Hintergrund, nur Topokarte, einfachere Darstellung. Ist die Offline-Karte geladen, holt die App keine Kartendaten mehr aus dem Netz.</small></span></label>
-      <p>GPS läuft nur, solange die App offen ist. Im Hintergrund braucht die App keinen Strom.</p>`) +
-      card('Akku im Rennen', `<ul>${TIPS.power.map(t => `<li>${t}</li>`).join('')}</ul>`);
-  },
-
-  sos() {
-    const p = lastPos || (state.fix && { ...pointAt(route, state.fix.km), t: state.fix.t, onRoute: true });
-    const km = lastPos?.off < 5000 ? lastPos.km : where().km;
-    let pos = '<p>Noch keine Position. Tippt auf «Position bestimmen», am besten draussen.</p>';
-    if (p) {
-      const u = utm(p.lat, p.lon);
-      pos = `<p class="coord">${p.lat.toFixed(5)}° N<br>${p.lon.toFixed(5)}° E</p><p>UTM ${u.zone} ${u.e} ${u.n}</p><p class="mut">${p.onRoute ? 'Aus dem letzten Kilometerstand' : `Genauigkeit ${Math.round(p.accuracy)} m`}, ${dateClock(p.t)}</p>
-        <div class="btns"><button class="btn alt" data-act="copyPos">Kopieren</button><button class="btn alt" data-act="sharePos">Senden</button></div>`;
-    }
-    const spots = [...huts.map(h => ({ ...h, what: 'Hütte' })), ...cps.map(c => ({ ...c, what: 'Posten' })), ...shops.filter(s => s.km && !s.hut).map(s => ({ ...s, what: 'Laden' }))]
-      .map(s => ({ ...s, d: Math.abs(s.km - km) })).sort((a, b) => a.d - b.d).filter((s, i, l) => l.findIndex(o => o.name === s.name) === i).slice(0, 5);
-    return card('Anrufen', `<div class="calls"><a href="tel:113"><b>113</b>Sanität</a><a href="tel:112"><b>112</b>Polizei, Bergrettung</a><a href="tel:116117"><b>116 117</b>Arzt, nicht dringend</a></div>
-      <p>Ohne Netz des eigenen Anbieters geht 112 über jedes erreichbare Netz. Ganz ohne Empfang: <strong>inReach-SOS</strong> oder Notruf SOS über Satellit auf dem iPhone (in Norwegen ab iOS 26.4). Dafür 112 wählen und den Anweisungen folgen.</p>
-      <p>Danach den Veranstalter informieren. Die Nummer steht in den Rennunterlagen:</p><label>Notfallnummer Veranstalter<input type="tel" data-change="note" data-arg="org" value="${esc(state.notes.org)}"></label>
-      ${state.notes.org ? `<a class="btn" href="tel:${esc(state.notes.org.replace(/[^+\d]/g, ''))}">Veranstalter anrufen</a>` : ''}`, 'alarm') +
-      card('Eure Position', pos + '<button class="btn" data-act="gps">Position bestimmen</button>') +
-      card('Am nächsten entlang der Route', `<div class="list">${spots.map(s => `<div class="row"><span><strong>${esc(s.name)}</strong><small>${s.what} · ${num(s.d, 1)} km ${s.km >= km ? 'voraus' : 'zurück'}</small></span></div>`).join('')}</div>`) +
-      card('Bis Hilfe kommt', '<ol><li>Aus dem Wind, Zelt oder Windsack aufstellen.</li><li>Alles Warme anziehen, in den Schlafsack, Rettungsdecke darum.</li><li>Zusammenbleiben, etwas essen und trinken.</li><li>Handy warm halten, Akku sparen, Lampe bereit.</li></ol>');
+    return sect('', `<div id="qr"></div><button class="btn wide" data-act="scan">QR-Code scannen</button><button class="btn alt" data-act="sendLink">Link senden</button>
+      <p class="mut">Überträgt Zielzeit, Zeiten und Notizen auf das andere Handy.${shareLink().short ? ' Die Notizen sind zu lang für den QR-Code und gehen nur über den Link mit.' : ''}</p>
+      <details class="more"><summary>Link einfügen</summary><label>Link oder Code<input id="code" autocapitalize="off" autocomplete="off" spellcheck="false"></label><button class="btn" data-act="paste">Übernehmen</button></details>`);
   },
 
   gear() {
-    const box = (key, text, extra = '') => `<label class="check"><input type="checkbox" data-change="check" data-arg="${esc(key)}" ${state.checks[key] ? 'checked' : ''}><span>${esc(text)}</span>${extra}</label>`;
-    const all = GEAR.flatMap(([, l]) => l), must = all.filter(g => g[1]), done = must.filter(g => state.checks[gearKey(g)]).length;
-    return card('', `<p class="big">${done} / ${must.length}</p><p class="mut">Pflichtteile gepackt. Der Veranstalter überarbeitet die Liste für 2027 noch.</p>`) +
-      GEAR.map(([t, l]) => card(t, l.map(g => box(gearKey(g), g[0], g[1] ? '<b class="tag must">Pflicht</b>' : '')).join(''))).join('') +
-      card('Eigene Dinge', state.extra.map(n => box('x:' + n, n, `<button class="x" data-act="dropExtra" data-arg="${esc(n)}" aria-label="${esc(n)} löschen">×</button>`)).join('') + '<div class="add"><input id="extra" placeholder="Etwas hinzufügen" aria-label="Etwas hinzufügen"><button class="btn" data-act="addExtra">Hinzufügen</button></div>') +
-      BAGS.map(([t, l]) => card(`Dropbag ${t}`, l.map(n => box(`${t}:${n}`, n)).join(''))).join('');
+    const [n, all] = packed();
+    return `<section class="hero">${huge(n, `von ${all} Pflichtteilen`)}<progress max="${all}" value="${n}"></progress></section>` +
+      GEAR.map(([t, l]) => sect(t, l.map(g => box(gearKey(g), g[0], '', g[1] ? '' : '<small>freiwillig</small>')).join(''))).join('') +
+      sect('Eigenes', state.extra.map(n => box('x:' + n, n, '', `<button class="x" data-act="dropExtra" data-arg="${esc(n)}" aria-label="${esc(n)} löschen">×</button>`)).join('') + '<div class="add"><input id="extra" aria-label="Etwas hinzufügen"><button class="btn" data-act="addExtra">Dazu</button></div>') +
+      BAGS.map(([t, l]) => sect(`Dropbag ${t}`, l.map(n => box(`${t}:${n}`, n)).join(''))).join('');
   },
 
   weather() {
     const now = Date.now();
-    return card('', `<p>Vorhersage für die Zeit, zu der ihr am Posten ankommt. MET Norway rechnet etwa 9 Tage voraus.</p><p class="mut">${weather.t ? `Geladen ${dateClock(weather.t)}` : 'Noch nicht geladen'}</p><button class="btn" data-act="loadWeather">Wetter laden</button>`) +
-      card('', `<div class="list">${rows.map(r => {
-        const past = r.arr < now - 3 * HOUR, f = forecast(r.id, past ? now : r.arr);
-        return `<div class="row"><span><strong>${esc(r.name)}</strong><small>${past ? 'jetzt' : dateClock(r.arr)}</small></span>${f ? `<span class="wx"><strong>${num(f[1])} °C</strong><small>${esc(f[4])}, ${num(f[3], 1)} mm</small><small>Wind ${num(f[2] * 3.6)} km/h</small></span>` : `<small>${weather.t ? 'zu weit voraus' : '–'}</small>`}</div>`;
-      }).join('')}</div><p class="mut">Daten: MET Norway, CC BY 4.0</p>`);
+    return sect('', rows.map(r => {
+      const past = r.arr < now - 3 * HOUR, f = forecast(r.id, past ? now : r.arr);
+      return `<div class="row wx"><span><strong>${esc(r.name)}</strong><small>${past ? 'jetzt' : dateClock(r.arr)}${f ? `<br>${esc(f[4])}, ${num(f[3], 1)} mm, Wind ${num(f[2] * 3.6)} km/h` : ''}</small></span>${f ? `<b>${num(f[1])}°</b>` : `<small>${weather.t ? 'noch zu früh' : '–'}</small>`}</div>`;
+    }).join('') + `<p class="mut">MET Norway${weather.t ? `, geladen ${dateClock(weather.t)}` : ''}. Vorhersage 9 Tage voraus.</p>`);
   },
 
   offline() {
-    const std = plan(14), det = plan(15), have = k => tiles ? k.reduce((n, x) => n + tiles.has(x), 0) : 0;
-    const opt = (z, t, s, k) => { const h = have(k); return `<div class="opt"><strong>${t}</strong><p class="mut">${s} ${num(k.length)} Kacheln (ca. ${num(Math.round(k.length * 0.0075) * 10)} MB), davon ${num(h)} gespeichert.</p>${h === k.length ? '<b class="tag open">vollständig auf dem Handy</b>' : `<button class="btn" data-act="download" data-arg="${z}" ${dl ? 'disabled' : ''}>${h > k.length * 0.05 ? 'Fortsetzen' : 'Herunterladen'}</button>`}</div>`; };
-    return card('Karte ohne Empfang', `<p>Lädt die norwegische Topokarte entlang der ganzen Route. Macht das zu Hause im WLAN und lasst die App dabei offen. Route, Plan und Listen sind ohnehin immer offline da.</p>
-      <div id="dl">${dl ? progress() : ''}</div>${opt(14, 'Standard', 'Reicht zum Wandern.', std)}${opt(15, 'Detail', 'Mehr Wege, Bäche und Höhenlinien. Empfohlen fürs Rennen.', det)}`) +
-      card('', `<p class="mut">Mapbox-Karten lassen sich hier nicht herunterladen, sie brauchen Internet. Testet vor der Abreise im Flugmodus, ob alles da ist.</p>${tiles?.size ? '<button class="btn alt" data-act="clearTiles">Gespeicherte Karte löschen</button>' : ''}`);
+    const have = k => tiles ? k.reduce((n, x) => n + tiles.has(x), 0) : 0;
+    const opt = (z, t, s) => { const k = plan(z), h = have(k); return `<div class="opt"><h2>${t}</h2><p class="mut">${s}, ca. ${num(Math.round(k.length * 0.0075) * 10)} MB</p>${h === k.length ? '<b class="tag open">vollständig auf dem Handy</b>' : `${h ? `<progress max="${k.length}" value="${h}"></progress>` : ''}<button class="btn wide" data-act="download" data-arg="${z}" ${dl ? 'disabled' : ''}>${h > k.length * 0.05 ? 'Fortsetzen' : 'Herunterladen'}</button>`}</div>`; };
+    return sect('', `<div id="dl">${dl ? progress() : ''}</div>${opt(15, 'Detail', 'Alle Wege und Bäche, fürs Rennen')}${opt(14, 'Standard', 'Weniger Details')}<p class="mut">Im WLAN laden, App offen lassen.</p>${tiles?.size ? '<button class="btn alt" data-act="clearTiles">Karte löschen</button>' : ''}`);
   },
 
   files() {
-    return card('GPX für die Garmin', `<p>Datei teilen und in Garmin Connect öffnen, dann die Strecke an die Forerunner senden. Einzelne Abschnitte laden auf der Uhr schneller.</p>
-      <label>Abschnitt<select id="gpxleg"><option value="0">Ganze Route</option>${cps.slice(1).map((c, i) => `<option value="${i + 1}">${esc(cps[i].name)} – ${esc(c.name)}</option>`).join('')}</select></label><button class="btn" data-act="gpx">GPX teilen</button>`) +
-      card('Neue Route laden', `<p>Aktuell: <strong>${esc(route.name)}</strong>. Sobald die Route 2027 da ist, hier die GPX-Datei wählen. Kilometer, Profil und Zeiten rechnet die App neu.</p>
-      <label class="btn alt file">GPX-Datei wählen<input type="file" data-change="route" accept=".gpx,application/gpx+xml,text/xml,application/xml"></label>${customRoute ? '<button class="btn alt" data-act="resetRoute">Zurück zur Route 2025</button>' : ''}`) +
-      card('Sicherung', `<p>Die Datei enthält Zeiten, Häkchen und Notizen, aber nicht den Mapbox-Token. Für dasselbe auf beiden Handys nehmt besser «Im Duo teilen».</p>
-      <div class="btns"><button class="btn" data-act="backup">Sicherung teilen</button><label class="btn alt file">Sicherung laden<input type="file" data-change="restore" accept=".json,application/json"></label></div>`) +
-      card('Zurücksetzen', '<p>Löscht eingeloggte Zeiten und Position, zum Beispiel nach einem Test. Plan, Packliste und Notizen bleiben.</p><button class="btn alt" data-act="resetLog">Zeiten und Position löschen</button>');
+    return sect('GPX für die Uhr', `<label>Abschnitt<select id="gpxleg"><option value="0">Ganze Route</option>${cps.slice(1).map((c, i) => `<option value="${i + 1}">${esc(cps[i].name)} – ${esc(c.name)}</option>`).join('')}</select></label><button class="btn wide" data-act="gpx">GPX teilen</button>`) +
+      sect('Neue Route', `<p>Aktuell: ${esc(route.name)}</p><label class="btn alt file">GPX wählen<input type="file" data-change="route" accept=".gpx,application/gpx+xml,text/xml,application/xml"></label>${customRoute ? '<button class="btn alt" data-act="resetRoute">Zurück zur Route 2025</button>' : ''}`) +
+      sect('Sicherung', '<button class="btn alt" data-act="backup">Sichern</button><label class="btn alt file">Laden<input type="file" data-change="restore" accept=".json,application/json"></label>') +
+      sect('Zurücksetzen', '<button class="btn alt" data-act="resetLog">Zeiten und Position löschen</button>');
   },
 };
 const gearKey = g => g[2] || g[0];
-const goalText = () => `<p class="big">${num(state.goal / 24, 1)} Tage</p><p class="mut">${duration(Math.round(state.goal * 2) / 2 * HOUR)}, also ${dateClock(rows.at(-1).pArr)} in Bergen. Im Schnitt ${num(route.total / (state.goal / 24))} km pro Tag und ${num(route.total / cps.reduce((n, c) => n + c.legH, 0), 1)} km/h unterwegs, Schlaf insgesamt ca. ${num(cps.reduce((n, c) => n + c.sleepH, 0))} h.</p>${lateHtml(true)}`;
-const goalHtml = () => `<div id="goaltext">${goalText()}</div><input type="range" data-input="goal" min="120" max="216" step="0.5" value="${state.goal}" aria-label="Zielzeit in Stunden"><p class="mut">Die App verteilt die Gehzeit nach Distanz und Aufstieg auf die Abschnitte.</p>`;
+const goalText = () => `<p class="huge">${num(state.goal / 24, 1)}<small>Tage</small></p>${facts([['Bergen', dateClock(rows.at(-1).pArr)], ['Pro Tag', `${num(route.total / (state.goal / 24))} km`], ['Tempo', `${num(route.total / cps.reduce((n, c) => n + c.legH, 0), 1)} km/h`], ['Schlaf', `${num(cps.reduce((n, c) => n + c.sleepH, 0), 1)} h`]])}${lateHtml(true)}`;
+const goalHtml = () => `<div id="goaltext">${goalText()}</div><input type="range" data-input="goal" min="120" max="216" step="0.5" value="${state.goal}" aria-label="Zielzeit in Stunden">`;
 /** Warnt, wenn ein Posten nach Plan oder Prognose zu spät verlassen wird. */
 function lateHtml(plan) {
   const late = rows.filter(r => r.cutH && (plan ? r.pDep : r.dep) > cutoff(r));
-  return late.length ? `<p class="warn">Zu spät für den Cut-off von 2023/25: ${late.map(r => esc(r.name)).join(', ')}.</p>` : '';
+  return late.length ? `<p class="warn">Zu spät für den Cut-off 2023/25: ${late.map(r => esc(r.name)).join(', ')}.</p>` : '';
 }
 function welcome(inBrowser) {
-  if (isIos && !installed && !inBrowser) return sheet(`<h2>Zuerst auf den Home-Bildschirm</h2><p>So läuft die App ohne Empfang und behält eure Daten:</p><ol><li>In Safari unten auf <strong>Teilen</strong> tippen.</li><li><strong>Zum Home-Bildschirm</strong> und <strong>Hinzufügen</strong> wählen.</li><li>Die App über das neue Symbol öffnen und dort einrichten.</li></ol><button class="btn alt" data-act="webWelcome">Nur kurz im Browser ansehen</button>`);
-  sheet(`<h2>Willkommen auf dem Weg nach Bergen</h2><label>Wer läuft?<input id="wteam" value="${esc(state.team)}" placeholder="z. B. Kari & Ola" autocomplete="off"></label>
-    <h3>Eure Zielzeit</h3>${goalHtml()}<button class="btn wide" data-act="welcomeDone">Los geht’s</button><button class="btn alt" data-act="page" data-arg="share">Plan vom anderen Handy übernehmen</button><p class="mut">Alles lässt sich später unter Mehr ändern.</p>`);
+  if (isIos && !installed && !inBrowser) return sheet(`<h2>Zuerst auf den Home-Bildschirm</h2><ol><li>In Safari unten auf <strong>Teilen</strong> tippen.</li><li><strong>Zum Home-Bildschirm</strong> und <strong>Hinzufügen</strong> wählen.</li><li>Die App über das neue Symbol öffnen und dort einrichten.</li></ol><button class="btn alt" data-act="webWelcome">Nur kurz im Browser ansehen</button>`);
+  sheet(`${range(0, route.total)}<h2>Oslo–Bergen</h2><label>Wer läuft?<input id="wteam" value="${esc(state.team)}" placeholder="Kari & Ola" autocomplete="off"></label>
+    ${goalHtml()}<button class="btn wide" data-act="welcomeDone">Los geht’s</button><button class="btn alt" data-act="page" data-arg="share">Plan übernehmen</button>`);
 }
-const TITLES = { map: 'Oslo-Bergen', now: 'Jetzt', plan: 'Race-Plan', food: 'Essen', more: 'Mehr', sos: 'Notfall', share: 'Im Duo teilen', gear: 'Packliste', team: 'Duo und Zielzeit', power: 'Akku sparen', weather: 'Wetter', offline: 'Offline-Karte', files: 'Route und Daten' };
-const undo = () => undoStack ? '<button class="link" data-act="undo">Letzten Eintrag rückgängig machen</button>' : '';
+const TITLES = { plan: 'Plan', food: 'Essen', more: 'Mehr', share: 'Teilen', gear: 'Packliste', team: 'Duo und Zielzeit', weather: 'Wetter', offline: 'Offline-Karte', files: 'Route und Daten', rules: 'Regeln' };
+const undo = () => undoStack ? '<button class="link" data-act="undo">Rückgängig</button>' : '';
 let undoStack = null;
 const planCache = {};
 const plan = z => planCache[z] ??= store.corridor(route, z);
@@ -440,14 +431,15 @@ const plan = z => planCache[z] ??= store.corridor(route, z);
 function render(keep = false) {
   refresh();
   const key = page || tab, isMap = key === 'map', v = $('#view-page');
-  $('#title').textContent = TITLES[key];
-  const w = where();
-  $('#subtitle').textContent = w.cur ? `km ${num(w.km)} von ${num(route.total)} · Ziel ${dayClock(rows.at(-1).arr)}` : `${num(route.total)} km · ${num(Math.round(route.up.at(-1) / 100) * 100)} Hm`;
+  const w = where(), own = isMap || key === 'now'; // Karte und Jetzt haben keinen Seitentitel
+  document.documentElement.style.setProperty('--leg', racing() && !w.finished ? LEGS[w.next - 1] : LEGS[3]);
+  $('header').hidden = own;
+  if (!own) { $('#title').textContent = TITLES[key]; $('#back').hidden = !page; $('#subtitle').textContent = w.cur ? `km ${num(w.km)}` : ''; }
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-current', String(b.dataset.arg === tab)));
   $('#view-map').hidden = !isMap; v.hidden = isMap;
   if (isMap) { startMap(); legChips(); map.map?.resize(); draw(); return; }
   const open = [...v.querySelectorAll('details')].map(d => d.open), y = v.scrollTop;
-  v.innerHTML = (page ? `<button class="back" data-act="back">‹ ${TITLES[tab]}</button>` : '') + PAGES[key]();
+  v.innerHTML = PAGES[key]();
   if (keep) { const now = v.querySelectorAll('details'); if (now.length === open.length) now.forEach((d, i) => { d.open = open[i]; }); v.scrollTop = y; } else v.scrollTop = 0;
   if (page === 'share') drawQr();
 }
@@ -460,8 +452,7 @@ function forecast(id, t) {
   return s.reduce((b, x) => Math.abs(x[0] - t) < Math.abs(b[0] - t) ? x : b);
 }
 async function loadWeather() {
-  if (weather.t && Date.now() - weather.t < 30 * 60e3) return toast('Das Wetter ist weniger als 30 Minuten alt.');
-  toast('Wetter wird geladen …');
+  if (!navigator.onLine || (weather.t && Date.now() - weather.t < 30 * 60e3)) return;
   try {
     const cp = {};
     for (const c of cps) {
@@ -474,8 +465,7 @@ async function loadWeather() {
     }
     weather = { t: Date.now(), cp };
     write('obt-weather', weather);
-    $('#toast').hidden = true;
-  } catch { toast('Wetter nicht erreichbar. Die letzte Vorhersage bleibt gespeichert.'); }
+  } catch { toast('Wetter nicht erreichbar.'); }
   if (page === 'weather') render(true);
 }
 
@@ -494,7 +484,6 @@ async function startDownload(z) {
   } catch (e) { toast(e.message); }
   dl = null; lock?.release();
   tiles = await store.tileKeys().catch(() => null);
-  setEco();
   if (page === 'offline') render(true);
 }
 
@@ -521,7 +510,7 @@ async function drawQr() {
 let scanner = null;
 function stopScan() { scanner?.getTracks().forEach(t => t.stop()); scanner = null; }
 async function scan() {
-  sheet('<h2>QR-Code scannen</h2><video id="cam" playsinline muted></video><p class="mut">Haltet die Kamera auf den Code unter «Im Duo teilen» des anderen Handys.</p>');
+  sheet('<h2>QR-Code scannen</h2><video id="cam" playsinline muted></video>');
   try {
     const [read, stream] = await Promise.all([lib('jsQR', 'jsQR'), navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } })]);
     if (!$('#cam') || !$('#sheet').open) { stream.getTracks().forEach(t => t.stop()); return; }
@@ -551,7 +540,7 @@ function offerPlan(text) {
   if (!incoming) return toast('Darin ist kein Plan dieser App.');
   const last = IDS.filter(id => incoming.log[id]).at(-1), name = last && (incoming.cp[last]?.name || CPS.find(c => c.id === last).name);
   sheet(`<h2>Plan ${incoming.team ? `von ${esc(incoming.team)} ` : ''}übernehmen?</h2>${facts([['Zielzeit', `${num(incoming.goal / 24, 1)} Tage`], ['Start', dateClock(fromLocal(incoming.start))], last && ['Zuletzt', `${incoming.log[last].dep ? 'weiter ab' : 'eingecheckt in'} ${esc(name)}`]])}
-    <p>Ersetzt euren Plan auf diesem Handy. Eingecheckte Zeiten beider Handys werden zusammengeführt, die Packliste bleibt.</p><button class="btn wide" data-act="takePlan">Übernehmen</button>`);
+    <p>Ersetzt den Plan auf diesem Handy. Eingecheckte Zeiten und Packliste bleiben.</p><button class="btn wide" data-act="takePlan">Übernehmen</button>`);
 }
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -563,7 +552,7 @@ function openLink() {
   if (!readPlan(text)) { toast('Der Link ist unvollständig. Bitte nochmals senden lassen.'); return false; }
   if (!isIos || installed) { offerPlan(text); return true; }
   incoming = text;
-  sheet(`<h2>Plan für die App</h2><p>Safari und die App auf dem Home-Bildschirm speichern getrennt. So kommt der Plan in die App:</p><ol><li>Code kopieren.</li><li>App über das Symbol öffnen.</li><li>Mehr > Im Duo teilen > Link oder Code einfügen.</li></ol>
+  sheet(`<h2>Plan in die App holen</h2><ol><li>Code kopieren.</li><li>App über das Symbol öffnen.</li><li>Mehr > Teilen > Link einfügen.</li></ol>
     <button class="btn wide" data-act="copyCode">Code kopieren</button><button class="btn alt" data-act="useHere">Hier in Safari öffnen</button>${installHint}`);
   return true;
 }
@@ -597,14 +586,13 @@ function cleanBackup(j) {
   if (Number.isFinite(s.fix?.km) && Number.isFinite(s.fix?.t)) out.fix = { km: s.fix.km, t: s.fix.t, manual: true };
   return out;
 }
-const posText = () => { const p = lastPos || pointAt(route, state.fix.km), u = utm(p.lat, p.lon); return `Position: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (UTM ${u.zone} ${u.e} ${u.n}), ${dateClock(p.t || state.fix.t)} norwegische Zeit`; };
-function routeChanged() { placed.clear(); for (const k in planCache) delete planCache[k]; rebuild(); win = [0, route.total]; cursorKm = null; map.setData(route, cps, [...shops, ...huts.filter(h => !shops.some(s => s.hut === h.name))]); map.setDone(current()?.km ?? 0); map.fit(0, route.total); }
+function routeChanged() { placed.clear(); ranges.clear(); for (const k in planCache) delete planCache[k]; rebuild(); win = [0, route.total]; cursorKm = null; map.setData(route, cps, [...shops, ...huts.filter(h => !shops.some(s => s.hut === h.name))]); map.setDone(current()?.km ?? 0); map.fit(0, route.total); }
 function cpsChanged() { rebuild(); map.setData(route, cps, map.pois); }
 
 /* ---------- Aktionen ---------- */
 const ACT = {
   tab(a) { tab = a; page = null; $('#sheet').close(); render(); },
-  page(a) { page = a; if (tab === 'map') tab = a === 'sos' ? 'map' : 'more'; $('#sheet').close(); render(); },
+  page(a) { page = a; if (tab === 'map') tab = 'more'; $('#sheet').close(); render(); if (a === 'weather') loadWeather(); },
   back() { page = null; render(); },
   close() { $('#sheet').close(); },
   layers() { sheet(layersHtml()); },
@@ -650,7 +638,7 @@ const ACT = {
   },
   log(a) { const [id, k] = a.split(':'); undoStack = structuredClone(state); (state.log[id] ??= {})[k] = id === 'start' ? startMs() : Date.now(); if (id === 'start') state.fix = null; save(); refresh(); map.setDone(current().km); $('#sheet').close(); tab = 'now'; page = null; render(); toast(`${id === 'start' ? 'Gestartet' : k === 'arr' ? 'Eingecheckt' : 'Ausgecheckt'} um ${clock(state.log[id][k])}.`); },
   undo() { if (!undoStack) return; $('#toast').hidden = true; state = undoStack; undoStack = null; save(); cpsChanged(); map.setDone(current()?.km ?? 0); render(true); },
-  editCp(id) { const c = cps.find(x => x.id === id); sheet(`<h2>Posten ändern</h2><label>Name<input id="cpname" value="${esc(c.name)}"></label><label>Koordinaten (Breite, Länge)<input id="cppos" inputmode="text" value="${c.lat}, ${c.lon}"></label><p class="mut">Zum Beispiel, wenn 2027 Fagerheim statt Krækkja dran ist.</p><button class="btn" data-act="saveCp" data-arg="${id}">Speichern</button><button class="btn alt" data-act="resetCp" data-arg="${id}">Zurück auf 2025</button>`); },
+  editCp(id) { const c = cps.find(x => x.id === id); sheet(`<h2>Posten ändern</h2><label>Name<input id="cpname" value="${esc(c.name)}"></label><label>Koordinaten (Breite, Länge)<input id="cppos" inputmode="text" value="${c.lat}, ${c.lon}"></label><button class="btn" data-act="saveCp" data-arg="${id}">Speichern</button><button class="btn alt" data-act="resetCp" data-arg="${id}">Zurück auf 2025</button>`); },
   saveCp(id) {
     const name = $('#cpname').value.trim(), [lat, lon] = $('#cppos').value.split(/[,;\s]+/).map(Number), l = locate(route, lat, lon);
     if (!name || !Number.isFinite(l.km)) return toast('Bitte Name und Koordinaten wie 60.4513, 7.7133 eingeben.');
@@ -665,10 +653,9 @@ const ACT = {
   resetCp(id) { delete state.cp[id]; save(); cpsChanged(); $('#sheet').close(); render(true); },
   addExtra() { const v = $('#extra').value.trim(); if (v && !state.extra.includes(v)) { state.extra.push(v); save(); render(true); } },
   dropExtra(n) { state.extra = state.extra.filter(x => x !== n); delete state.checks['x:' + n]; save(); render(true); },
-  loadWeather,
   download(z) { startDownload(+z); },
   stopDownload() { dl?.ctl.abort(); },
-  clearTiles() { sheet('<h2>Gespeicherte Karte löschen?</h2><p>Ihr müsst sie vor dem Rennen neu laden.</p><button class="btn danger" data-act="clearTilesYes">Löschen</button>'); },
+  clearTiles() { sheet('<h2>Gespeicherte Karte löschen?</h2><button class="btn danger" data-act="clearTilesYes">Löschen</button>'); },
   async clearTilesYes() { await store.clearTiles(); tiles = new Set(); $('#sheet').close(); render(true); },
   gpx() {
     const i = +$('#gpxleg').value, from = i ? cps[i - 1] : cps[0], to = i ? cps[i] : cps.at(-1), name = i ? `OBT ${i} ${from.name}-${to.name}` : 'Oslo-Bergen-Trail';
@@ -677,10 +664,8 @@ const ACT = {
   },
   backup() { share('oslo-bergen-sicherung.json', 'application/json', JSON.stringify({ app: 'obt', state })); },
   async resetRoute() { await store.kvDel('route'); route = await builtin(); customRoute = false; routeChanged(); render(true); },
-  resetLog() { sheet('<h2>Zeiten und Position löschen?</h2><p>Danach rechnet die App wieder ganz nach Plan.</p><button class="btn danger" data-act="resetLogYes">Löschen</button>'); },
+  resetLog() { sheet('<h2>Zeiten und Position löschen?</h2><button class="btn danger" data-act="resetLogYes">Löschen</button>'); },
   resetLogYes() { state.log = {}; state.fix = null; undoStack = null; save(); map.setDone(0); $('#sheet').close(); render(true); toast('Gelöscht.'); },
-  async copyPos() { try { await navigator.clipboard.writeText(posText()); toast('Kopiert.'); } catch { toast(posText()); } },
-  async sharePos() { if (navigator.share) navigator.share({ text: posText() }).catch(() => {}); else ACT.copyPos(); },
   update() { navigator.serviceWorker.getRegistration().then(r => r?.waiting?.postMessage('skip')); },
 };
 document.addEventListener('click', e => {
@@ -688,9 +673,6 @@ document.addEventListener('click', e => {
   if (b && !b.disabled) { if (b.closest('label')) e.preventDefault(); ACT[b.dataset.act](b.dataset.arg); }
 });
 
-function setEco() { document.documentElement.classList.toggle('eco', prefs.eco); map.eco = prefs.eco; store.setSaving(prefs.eco && tiles?.size > 2000); theme(); }
-const dark = matchMedia('(prefers-color-scheme: dark)');
-function theme() { document.documentElement.classList.toggle('dark', prefs.eco || dark.matches); if (route && tab === 'map' && !page) draw(); }
 document.addEventListener('input', e => {
   if (e.target.dataset?.input !== 'goal') return;
   state.goal = +e.target.value; save(); rebuild(); $('#goaltext').innerHTML = goalText();
@@ -713,11 +695,10 @@ function checkOrder() {
 const CHANGE = {
   sleep(v, a) { (state.cp[a] ??= {}).sleepH = +v; delete state.cp[a].stopH; save(); rebuild(); $('#goaltext').innerHTML = goalText(); },
   team(v) { state.team = v.trim(); save(); },
-  async eco(v, a, el) { prefs.eco = el.checked; savePrefs(); setEco(); if (mapStarted) { map.terrain = false; await map.show('topo'); } render(true); },
   start(v) { if (fromLocal(v) != null && v) { state.start = v; save(); if ($('#goaltext')) { refresh(); $('#goaltext').innerHTML = goalText(); } later(); } },
   log(v, a) { const [id, k] = a.split(':'); const l = state.log[id] ??= {}; if (v) l[k] = fromLocal(v); else delete l[k]; if (l.arr == null && l.dep == null) delete state.log[id]; save(); refresh(); map.setDone(current()?.km ?? 0); checkOrder(); later(); },
   cp(v, a, el) { const [id, k] = a.split(':'), n = parseFloat(v); if (!(n >= +el.min && n <= +el.max)) { toast(`Bitte eine Zahl zwischen ${el.min} und ${el.max}.`); return render(true); } (state.cp[id] ??= {})[k] = n; save(); rebuild(); later(); },
-  note(v, a) { if (v) state.notes[a] = v; else delete state.notes[a]; save(); if (a === 'org') later(); },
+  note(v, a) { if (v) state.notes[a] = v; else delete state.notes[a]; save(); },
   check(v, a, el) { if (el.checked) state.checks[a] = true; else delete state.checks[a]; save(); render(true); },
   async route(v, a, el) {
     const f = el.files[0]; if (!f) return;
@@ -745,13 +726,12 @@ async function boot() {
   if (racing()) tab = 'now';
   map.setData(route, cps, [...shops, ...huts.filter(h => !shops.some(s => s.hut === h.name))]);
   render();
-  store.tileKeys().then(k => { tiles = k; setEco(); if (tab !== 'map') render(true); }).catch(() => {});
+  store.tileKeys().then(k => { tiles = k; refresh(); if (tab !== 'map') render(true); }).catch(() => {});
   if (!openLink() && !prefs.welcome) welcome();
   autoGps();
 }
 addEventListener('hashchange', () => route && openLink());
 addEventListener('resize', () => tab === 'map' && !page && route && draw());
-dark.addEventListener('change', theme);
 addEventListener('offline', () => { if (tab === 'map' && map.base && map.base !== 'topo') { toast('Kein Internet. Ich wechsle auf die Topokarte.'); map.show('topo'); } });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && route && !page && ['now', 'food'].includes(tab)) render(true);
@@ -768,5 +748,5 @@ if ('serviceWorker' in navigator) {
     r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', ask));
   }).catch(() => {});
 }
-setEco();
+document.fonts?.ready.then(() => tab === 'map' && !page && route && draw());
 boot().catch(e => toast(`Start fehlgeschlagen: ${e.message}`));

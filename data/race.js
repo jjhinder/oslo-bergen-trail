@@ -2,63 +2,59 @@
 // Das Repository ist öffentlich: Namen, Zielzeit und Notizen gehören auf das Handy, nicht hierher.
 export const DEFAULT_START = '2027-07-01T08:00';
 export const STAND = '23. Dezember 2026';
+// Eine Farbe pro Etappe, von Oslo bis Bergen. Schwarzer Text muss darauf lesbar sein.
+export const LEGS = ['#3fb56b', '#f5c518', '#f7862b', '#ee3e2f', '#f0679e', '#a77bf0', '#4f8cf7', '#6fd0ee', '#f3efe4'];
 
 // km = Kilometer auf der offiziellen Route 2025. legH/stopH/sleepH ergeben den Standardplan
 // mit 162,5 h, den die App auf die eigene Zielzeit umrechnet;
 // cutH ist der letzte Abgang 2023 in Stunden ab Start (Noresund: 2025).
 export const CPS = [
   { id: 'start', name: 'Soria Moria', short: 'Start', lat: 59.9759, lon: 10.6566, km: 0, legH: 0, stopH: 0, sleepH: 0, cutH: null, bag: true,
-    carry: '2500 kcal ab Start, unterwegs ca. 2200 kcal bei Esso Sundvollen' },
+    carry: [2500, 'dann Esso Sundvollen'] },
   { id: 'noresund', name: 'Noresund', short: 'P1', lat: 60.175888, lon: 9.631274, km: 101, legH: 19, stopH: 3, sleepH: 1.5, cutH: 32, bag: true,
-    leg: 'Nordmarka-Wald, breite Wege, gut laufbar. Bewusst langsamer gehen, als ihr könnt (ca. 5,5 km/h inkl. Pausen), laufen nur flach und bergab. In Sundvollen etwas Warmes kaufen.',
-    stop: 'Kurz schlafen, Füsse versorgen, Socken wechseln.', carry: '1500 kcal aus dem Dropbag, dann Joker Norefjell (~3300) und Joker Tunhovd (~3300)' },
+    leg: 'Wald, breite Wege, gut laufbar', carry: [1500, 'Dropbag, dann Joker Norefjell und Joker Tunhovd'] },
   { id: 'flatvollen', name: 'Flatvollen', short: 'P2', lat: 60.372932, lon: 9.18244, km: 145, legH: 11.75, stopH: 1.25, sleepH: 0, cutH: 58, bag: false,
-    leg: 'Erster richtiger Bergabschnitt: 1200 Hm hoch auf den Høgevarde (1459 m), danach Moor.',
-    stop: 'Essen und Füsse versorgen, kein Schlaf.', carry: 'Vorräte aus Joker Norefjell, Nachschub in Tunhovd' },
+    leg: 'Über den Høgevarde (1459 m), danach Moor', carry: [null, 'aus Joker Norefjell, Nachschub in Tunhovd'] },
   { id: 'vasstulan', name: 'Vasstulan', short: 'P3', lat: 60.338921, lon: 8.495154, km: 198, legH: 15.25, stopH: 4.5, sleepH: 3, cutH: 72, bag: true,
-    leg: 'Zugewachsene Pfade, Moore, nachts Wind und Kälte. Erste Nacht ohne Bett: 1–2 Powernaps von 20 Minuten im Windschutz oder im Zelt. Tunhovd ist der letzte Laden vor Voss.',
-    stop: 'Essen, dann 3 h schlafen.', carry: '6500 kcal aus dem Dropbag bis Vatnahalsen (1,3–1,5 kg). Krækkja hatte 2025 keinen Dropbag.' },
+    leg: 'Zugewachsene Pfade und Moor. Tunhovd ist der letzte Laden vor Voss', carry: [6500, 'Dropbag, reicht bis Vatnahalsen'] },
   { id: 'kraekkja', name: 'Krækkja/Fagerheim', short: 'P4', lat: 60.4513, lon: 7.7133, km: 256, legH: 16.25, stopH: 5, sleepH: 3.5, cutH: 95, bag: false,
-    leg: 'Hardangervidda, sehr nass mit Schmelzwasser, Sumpf bis zum Knie und Schneefelder. Nasse Füsse werden ab hier zum Hauptthema.',
-    stop: 'Essen, 3½ h schlafen. Für 2027 ist Fagerheim statt Krækkja ausgeschrieben, 2,3 km neben der Route 2025. Sobald die neue Route da ist, unten den Posten verschieben.', carry: 'Rest aus Vasstulan, dazu Finse (~2200)' },
+    leg: 'Hardangervidda mit Schmelzwasser, Sumpf und Schneefeldern', stop: '2027 wohl Fagerheim, 2,3 km neben der Route 2025', carry: [null, 'aus Vasstulan, Nachschub in Finse (~2200 kcal)'] },
   { id: 'vatnahalsen', name: 'Vatnahalsen', short: 'P5', lat: 60.7434, lon: 7.1315, km: 315, legH: 17.25, stopH: 5, sleepH: 3.5, cutH: 117, bag: true,
-    leg: 'Kaum Weg, Zwergkiefern, Moor und Blockfelder. Der langsamste Abschnitt vor Voss. In Finse vor 20:30 (Hotel) oder 22:00 (Finsehytta) ankommen.',
-    stop: 'Essen, 3½ h schlafen, frisch in den nächsten Abschnitt.', carry: '3800 kcal aus dem Turnbeutel' },
+    leg: 'Kaum Weg, Moor und Blockfelder', carry: [3800, 'Turnbeutel'] },
   { id: 'voss', name: 'Voss', short: 'P6', lat: 60.646562, lon: 6.492382, km: 374, legH: 13.75, stopH: 5, sleepH: 4, cutH: 152, bag: true,
-    leg: 'Technischer Grat mit Seilen und Ketten, Schneebrücken bei Mjølfjell. 2025 gab es hier zeitweise eine Ausweichroute auf Asphalt.',
-    stop: 'Grosser Dropbag und längster Schlaf (4 h, das Maximum). Schuhe wechseln.', carry: '6000 kcal aus dem Dropbag bis Gullbotn (1,2–1,4 kg)' },
+    leg: 'Grat mit Seilen und Ketten, Schneebrücken bei Mjølfjell', carry: [6000, 'Dropbag, reicht bis Gullbotn'] },
   { id: 'kvitingen', name: 'Kvitingen', short: 'P7', lat: 60.457725, lon: 5.887084, km: 435, legH: 17.25, stopH: 4, sleepH: 2.5, cutH: 187, bag: false,
-    leg: 'Schlüsselstelle: direkt hinter Voss 1250 Hm auf 9 km hinauf, danach Moor und schwierige Navigation.',
-    stop: 'Essen, 2½ h schlafen. 2025 kein Handynetz.', carry: 'Rest aus Voss plus Verpflegung vor Ort' },
+    leg: '1250 Hm auf 9 km direkt nach Voss, danach Moor, schwierige Navigation', stop: 'Kein Handynetz (2025)', carry: [null, 'aus Voss, dazu Essen am Posten'] },
   { id: 'gullbotn', name: 'Gullbotn', short: 'P8', lat: 60.407, lon: 5.6405, km: 463, legH: 11.25, stopH: 2.5, sleepH: 1, cutH: 204, bag: true,
-    leg: 'Grösstenteils weglos, steiler Start, sehr langsam (2–3 km/h). Lieber 1 h länger schlafen, als nachts falsch navigieren.',
-    stop: 'Essen, 1 h schlafen. 2025 kein Handynetz.', carry: '2500 kcal aus dem Dropbag' },
+    leg: 'Meist weglos und sehr langsam (2–3 km/h)', stop: 'Kein Handynetz (2025)', carry: [2500, 'Dropbag'] },
   { id: 'bergen', name: 'Bergen', short: 'Ziel', lat: 60.4039, lon: 5.328, km: 500, legH: 10.5, stopH: 0, sleepH: 0, cutH: 224, bag: false,
-    leg: 'Noch ein steiler Anstieg über das Gullfjellet, nasse Grasabfahrten mit Sturzgefahr, am Ende Treppen hinunter nach Bergen.', stop: 'Geschafft.' },
+    leg: 'Über das Gullfjellet, nasse Grasabfahrten, Treppen nach Bergen' },
 ];
+
+// carry = [kcal pro Person, Quelle]
 
 // Öffnungszeiten: '24' = immer, null = unbekannt, sonst [So, Mo, Di, Mi, Do, Fr, Sa] als [von, bis].
 const W = (mf, sa, so) => [so, mf, mf, mf, mf, mf, sa];
 export const SHOPS = [
-  { id: 'esso-sundvollen', name: 'Esso Sundvollen', lat: 60.062666, lon: 10.308255, km: 38.5, plan: true, hours: W([6, 23], [8, 23], [8, 23]), do: 'Burger, Pommes und Cola essen (~1200 kcal), ~1000 kcal mitnehmen.' },
-  { id: 'joker-norefjell', name: 'Joker Norefjell', lat: 60.212708, lon: 9.568181, km: 110.4, plan: true, hours: '24', do: 'Frühstück (~800 kcal), dann ~2500 kcal mitnehmen. Tür öffnet mit Bankkarte.' },
-  { id: 'joker-tunhovd', name: 'Joker Tunhovd', lat: 60.461433, lon: 8.759181, km: 173.7, plan: true, hours: '24', do: 'Sofort ~800 kcal essen, ~2500 kcal bis Vasstulan. Letzter Laden vor Voss. Schlafen im Laden war 2025 verboten.' },
-  { id: 'finse-hotel', name: 'Hotel Finse 1222', lat: 60.601907, lon: 7.50398, km: 280, plan: true, hours: W([18, 20.5], [18, 20.5], [18, 20.5]), do: 'Warmes Abendessen (~1200 kcal), letzter Einlass 20:30.' },
-  { id: 'finsehytta', name: 'Finsehytta (DNT)', lat: 60.597916, lon: 7.507039, km: 279.6, plan: true, hours: W([8, 22], [8, 22], [8, 22]), do: 'Alternative zum Hotel, Essen um 19 und 21 Uhr. Kleiner Shop: ~1000 kcal nachkaufen. Offen ab 25. Juni 2027.' },
-  { id: 'spar-sundvollen', name: 'Spar Sundvollen', lat: 60.061388, lon: 10.309371, km: 38.4, hours: W([7, 23], [8, 20], null), do: 'Direkt neben dem Esso.' },
-  { id: 'lovlia', name: 'Løvlia', km: 24.3, hut: 'Løvlia', hours: '24', do: 'Nur Snacks in Selbstbedienung, Zahlung mit Münzen oder Vipps.' },
-  { id: 'kiwi-vik', name: 'Kiwi Vik', lat: 60.077668, lon: 10.280756, km: 41.5, hours: W([7, 23], [7, 23], null), do: 'Ersatz, falls Esso und Spar nicht klappen.' },
-  { id: 'kiwi-noresund', name: 'Kiwi Noresund', lat: 60.179896, lon: 9.625728, km: 101.2, hours: W([7, 23], [7, 21], [9, 21]), do: 'Nach Plan nachts zu. Nützlich bei Ankunft vor 23 oder Abgang ab 7 Uhr.' },
-  { id: 'cafe-vasstulan', name: 'Café Vasstulan 1100', lat: 60.3382, lon: 8.49655, km: 197.7, hours: [[12, 18], null, null, null, null, [12, 18], [12, 18]], do: 'Warmes Mittagessen als Bonus, nicht einrechnen.' },
-  { id: 'tuva', name: 'Tuva Turisthytte', lat: 60.441083, lon: 8.032694, km: 236.8, hours: W([8, 23], [8, 23], [8, 23]), do: 'Hüttenzeiten von 2026 (27. Juni bis 6. September). Nach Plan nachts zu.' },
-  { id: 'extra-voss', name: 'Extra Voss', lat: 60.6291, lon: 6.424368, km: 378.2, hours: W([7, 23], [7, 23], null), do: 'Beste Wahl in Voss, wenn ihr mindestens 1 h später seid als geplant.' },
-  { id: 'kiwi-voss', name: 'Kiwi Vangen, Voss', lat: 60.628097, lon: 6.419543, km: 378.3, hours: W([7, 23], [7, 23], null), do: 'Wie Extra, aber weiter weg.' },
-  { id: 'esso-voss', name: 'Esso Vossevangen', lat: 60.628638, lon: 6.411703, km: 378.2, hours: W([7, 23], [7, 23], [7, 23]), do: 'Warmes Essen, auch am Sonntag.' },
-  { id: 'vending-shop', name: 'Vending (Proviantlager)', km: 420, hut: 'Vending', hours: '24', do: 'Zahlung per DNT-App. Ob der Kauf erlaubt ist, vorher beim Veranstalter klären.' },
-  { id: 'floistuen', name: 'Café Fløistuen', lat: 60.394848, lon: 5.343469, km: 497.6, hours: W([10, 18], [10, 18], [10, 18]), do: 'Kurz vor dem Ziel.' },
+  { id: 'esso-sundvollen', name: 'Esso Sundvollen', lat: 60.062666, lon: 10.308255, km: 38.5, plan: true, hours: W([6, 23], [8, 23], [8, 23]), do: '~1200 kcal essen, ~1000 mitnehmen' },
+  { id: 'joker-norefjell', name: 'Joker Norefjell', lat: 60.212708, lon: 9.568181, km: 110.4, plan: true, hours: '24', do: '~800 kcal essen, ~2500 mitnehmen. Tür öffnet mit Bankkarte' },
+  { id: 'joker-tunhovd', name: 'Joker Tunhovd', lat: 60.461433, lon: 8.759181, km: 173.7, plan: true, hours: '24', do: '~800 kcal essen, ~2500 mitnehmen. Letzter Laden vor Voss' },
+  { id: 'finse-hotel', name: 'Hotel Finse 1222', lat: 60.601907, lon: 7.50398, km: 280, plan: true, hours: W([18, 20.5], [18, 20.5], [18, 20.5]), do: 'Abendessen ~1200 kcal, Einlass bis 20:30' },
+  { id: 'finsehytta', name: 'Finsehytta (DNT)', lat: 60.597916, lon: 7.507039, km: 279.6, plan: true, hours: W([8, 22], [8, 22], [8, 22]), do: 'Essen um 19 und 21 Uhr, Shop für ~1000 kcal. Offen ab 25. Juni 2027' },
+  { id: 'spar-sundvollen', name: 'Spar Sundvollen', lat: 60.061388, lon: 10.309371, km: 38.4, hours: W([7, 23], [8, 20], null), do: 'Direkt neben dem Esso' },
+  { id: 'lovlia', name: 'Løvlia', km: 24.3, hut: 'Løvlia', hours: '24', do: 'Snacks, Münzen oder Vipps' },
+  { id: 'kiwi-vik', name: 'Kiwi Vik', lat: 60.077668, lon: 10.280756, km: 41.5, hours: W([7, 23], [7, 23], null), do: 'Ersatz für Esso und Spar' },
+  { id: 'kiwi-noresund', name: 'Kiwi Noresund', lat: 60.179896, lon: 9.625728, km: 101.2, hours: W([7, 23], [7, 21], [9, 21]), do: '' },
+  { id: 'cafe-vasstulan', name: 'Café Vasstulan 1100', lat: 60.3382, lon: 8.49655, km: 197.7, hours: [[12, 18], null, null, null, null, [12, 18], [12, 18]], do: 'Warmes Mittagessen' },
+  { id: 'tuva', name: 'Tuva Turisthytte', lat: 60.441083, lon: 8.032694, km: 236.8, hours: W([8, 23], [8, 23], [8, 23]), do: 'Zeiten von 2026 (27. Juni bis 6. September)' },
+  { id: 'extra-voss', name: 'Extra Voss', lat: 60.6291, lon: 6.424368, km: 378.2, hours: W([7, 23], [7, 23], null), do: 'Grösste Auswahl in Voss' },
+  { id: 'kiwi-voss', name: 'Kiwi Vangen, Voss', lat: 60.628097, lon: 6.419543, km: 378.3, hours: W([7, 23], [7, 23], null), do: '' },
+  { id: 'esso-voss', name: 'Esso Vossevangen', lat: 60.628638, lon: 6.411703, km: 378.2, hours: W([7, 23], [7, 23], [7, 23]), do: 'Warmes Essen, auch sonntags' },
+  { id: 'vending-shop', name: 'Vending (Proviantlager)', km: 420, hut: 'Vending', hours: '24', do: 'DNT-App. Kauf erlaubt? Beim Veranstalter nachfragen' },
+  { id: 'floistuen', name: 'Café Fløistuen', lat: 60.394848, lon: 5.343469, km: 497.6, hours: W([10, 18], [10, 18], [10, 18]), do: 'Kurz vor dem Ziel' },
 ];
 
-// Quelle: OpenStreetMap. Hütten als Orientierung und Schutz im Notfall.
+// Quelle: OpenStreetMap. 
 export const HUTS = [
   { name: "Løvlia", lat: 60.090493, lon: 10.426822, km: 24.3, note: 'Skiforeningen, Café nur am Wochenende' },
   { name: "Hovinkoia", lat: 60.131961, lon: 10.015588, km: 67, note: 'DNT-Hütte, abgeschlossen. 2025 war hier jemand vom Veranstalter vor Ort.' },
@@ -80,33 +76,28 @@ export const HUTS = [
 
 // Quelle: gotrail.run (Bewerbung) und Reglement vom 31. März 2026, Ablauf wie 2025.
 export const TODO = [
-  ['bewerbung', 'Bewerbung 500K Team', 'bis 1. Mai 2027, mit Nachweis über einen Ultra ab 75 km'],
-  ['arzt', 'Arztzeugnis', 'höchstens 6 Monate alt beim Start, also ab Januar 2027'],
-  ['nummer', 'Nummer des Veranstalters speichern', 'ist Pflicht, das Handy bleibt an und laut'],
-  ['offline', 'Offline-Karte laden', 'im WLAN, danach im Flugmodus testen'],
-  ['route', 'Route 2027 laden', 'sobald sie veröffentlicht ist, 2025 war das im Frühling'],
-  ['checkin', 'Check-in und Briefing', '2025 am Vortag: Material und Dropbags bis 17:00, Briefing 17:30 ist Pflicht'],
+  ['bewerbung', 'Bewerbung 500K Team', 'bis 1. Mai 2027'],
+  ['arzt', 'Arztzeugnis', 'ab Januar 2027'],
+  ['nummer', 'Nummer des Veranstalters speichern', ''],
+  ['offline', 'Offline-Karte laden', ''],
+  ['route', 'Route 2027 laden', 'sobald sie da ist'],
+  ['checkin', 'Check-in und Briefing', 'am Vortag (2025)'],
 ];
 
-export const TIPS = {
-  station: ['Zuerst warm essen (1 Mahlzeit pro Person und Posten)', 'Füsse trocknen, eincremen, Hotspots tapen', 'Handy, Uhr, Lampe und Powerbank laden', 'Schlafen, Wecker ab dem Hinlegen', 'Nochmals essen, Essen für den nächsten Abschnitt einpacken', 'Wasser auffüllen, frische Socken, Karte und Wetter prüfen'],
-  rules: [
-    ['ok', 'In Läden und Tankstellen an der Route selbst einkaufen'],
-    ['ok', 'Drinnen rasten in Läden, Hotels, Touristenhütten und offenen Schutzhütten, draussen überall'],
-    ['frage', 'Essen in Restaurants oder aus DNT-Proviantlagern kaufen: wahrscheinlich ja, beim Veranstalter nachfragen'],
-    ['nein', 'Team mehr als 50 m auseinander'],
-    ['nein', 'Hilfe, Essen oder Begleitung (Pacing) von aussen'],
-    ['nein', 'Handy aus, lautlos oder im Flugmodus'],
-    ['nein', 'Depots an der Route oder vorausgeschickte Pakete'],
-    ['nein', 'Pause in Privathaus, Privathütte, Auto oder Wohnmobil'],
-    ['nein', 'Mehr als 4 h Bett pro Posten'],
-    ['nein', 'Essen vom Posten mitnehmen (2025)'],
-    ['nein', 'Ausserhalb eines Postens aufgeben, ausser im Notfall'],
-  ],
-  must: ['Startnummer immer sichtbar tragen.', 'Tracker aussen am Rucksack, freie Sicht zum Himmel, nicht selbst bedienen. 2025 musste er beim Verlassen eines Postens mindestens 80 % haben.', 'In einem Notfall anderen helfen und den Veranstalter informieren.', 'Wird ein Team zu einer Person, scheidet es aus. Ein Wechsel zu 500K Einzel ist möglich, wenn kein Cut-off überschritten ist.'],
-  power: ['iPhone-Stromsparmodus einschalten, Helligkeit senken.', 'Mobilfunk auf 4G stellen: Einstellungen > Mobilfunk > Sprache & Daten.', 'Navigation läuft auf der Uhr, das Handy bleibt in der Tasche. In der App reicht ein Tipp auf die Position.', 'Flugmodus spart am meisten, ist im Rennen laut Reglement aber verboten.', 'Nachts das Handy warm halten, Kälte leert den Akku.'],
-  planB: ['Mehr als 6 h hinter dem Plan: Schlaf bleibt gleich, kürzer werden nur Pausen ohne Schlaf.', 'Aufgeben nie in der Nacht entscheiden, erst nach Essen und Schlaf am nächsten Posten.', 'Nickt jemand beim Gehen ein oder navigiert ihr zweimal falsch: sofort 20 Minuten schlafen, bei Regen im Zelt.', 'Isst jemand nichts mehr oder wird gereizt, spricht der andere es an.', 'Jede Stunde 250–300 kcal, auch ohne Hunger. 800 kcal Reserve bleiben für den Notfall.', 'Öffnet der Veranstalter eine Ausweichroute, nehmt sie.'],
-};
+// [erlaubt?, Text]. null = beim Veranstalter nachfragen.
+export const RULES = [
+  [true, 'In Läden und Tankstellen an der Route einkaufen'],
+  [true, 'Rasten in Läden, Hotels, Touristenhütten'],
+  [null, 'Restaurants und DNT-Proviantlager'],
+  [false, 'Über 50 m Abstand im Team'],
+  [false, 'Hilfe, Essen oder Begleitung von aussen'],
+  [false, 'Handy aus, lautlos oder im Flugmodus'],
+  [false, 'Depots und vorausgeschickte Pakete'],
+  [false, 'Pause in Privathaus oder Auto'],
+  [false, 'Über 4 h Bett pro Posten'],
+  [false, 'Essen vom Posten mitnehmen (2025)'],
+  [false, 'Zwischen den Posten aufgeben, ausser im Notfall'],
+];
 
 // [Text, Pflicht, Schlüssel]. Der Schlüssel hält Häkchen aus älteren Versionen am Leben.
 export const GEAR = [

@@ -125,18 +125,3 @@ export function toGpx(r, from, to, name, waypoints = []) {
     waypoints.map(w => `<wpt lat="${w.lat}" lon="${w.lon}"><name>${xml(w.name)}</name></wpt>\n`).join('') +
     `<trk><name>${xml(name)}</name><trkseg>\n${pts.join('\n')}\n</trkseg></trk>\n</gpx>\n`;
 }
-
-/** WGS84 -> UTM. Westnorwegen nutzt bis 12° Ost Zone 32 (Sonderregel für Band V). */
-export function utm(lat, lon) {
-  let zone = Math.floor((lon + 180) / 6) + 1;
-  if (lat >= 56 && lat < 64 && lon >= 3 && lon < 12) zone = 32;
-  const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996, e2 = f * (2 - f), ep2 = e2 / (1 - e2);
-  const p = lat * rad, dl = (lon - (zone * 6 - 183)) * rad;
-  const N = a / Math.sqrt(1 - e2 * Math.sin(p) ** 2), T = Math.tan(p) ** 2, C = ep2 * Math.cos(p) ** 2, A = dl * Math.cos(p);
-  const M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * p - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * p) +
-    (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * p) - (35 * e2 ** 3 / 3072) * Math.sin(6 * p));
-  const E = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
-  const No = k0 * (M + N * Math.tan(p) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720));
-  const band = 'CDEFGHJKLMNPQRSTUVWX'[Math.min(19, Math.floor((lat + 80) / 8))];
-  return { zone: `${zone}${band}`, e: Math.round(E), n: Math.round(No) };
-}

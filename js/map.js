@@ -1,6 +1,7 @@
 // Karte: MapLibre mit norwegischer Topokarte (offline) oder Mapbox GL JS (online, mit Token).
 import { segment, pointAt } from './route.js';
 import { topoProtocol } from './offline.js';
+import { LEGS } from '../data/race.js';
 
 const MAPBOX = 'https://api.mapbox.com/mapbox-gl-js/v3.37.1/mapbox-gl';
 export const BASES = {
@@ -11,7 +12,7 @@ export const BASES = {
 const TOPO_STYLE = {
   version: 8,
   sources: { topo: { type: 'raster', tiles: ['topo://{z}/{y}/{x}'], tileSize: 256, minzoom: 3, maxzoom: 17, attribution: '© <a href="https://www.kartverket.no">Kartverket</a>' } },
-  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }, { id: 'topo', type: 'raster', source: 'topo' }],
+  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }, { id: 'topo', type: 'raster', source: 'topo', paint: { 'raster-saturation': -0.4 } }],
 };
 maplibregl.addProtocol('topo', topoProtocol);
 
@@ -51,7 +52,7 @@ export class MapView {
     const map = new lib.Map({
       container: this.el, style: base === 'topo' ? TOPO_STYLE : BASES[base].style, maxZoom: 18, maxPitch: 70, attributionControl: false,
       // Weniger Pixel und kein Einblenden der Kacheln sparen Akku.
-      fadeDuration: 0, ...(base === 'topo' ? { pixelRatio: Math.min(devicePixelRatio || 1, this.eco ? 1.5 : 2) } : {}),
+      fadeDuration: 0, ...(base === 'topo' ? { pixelRatio: Math.min(devicePixelRatio || 1, 1.5) } : {}),
       ...(cam || { bounds: this.bounds(0, this.route.total), fitBoundsOptions: { padding: 30 } }),
       ...(base === 'topo' ? {} : { projection: 'mercator' }),
     });
@@ -92,15 +93,15 @@ export class MapView {
 
   overlays() {
     const { map, route, cps } = this;
-    const legs = { type: 'FeatureCollection', features: cps.slice(1).filter((c, i) => c.km > cps[i].km).map((c, i) => ({ ...line(segment(route, cps[i].km, c.km)), properties: { odd: i % 2 } })) };
+    const legs = { type: 'FeatureCollection', features: cps.slice(1).map((c, i) => ({ ...line(segment(route, cps[i].km, c.km)), properties: { color: LEGS[i] } })).filter((f, i) => cps[i + 1].km > cps[i].km) };
     const set = (id, data) => map.getSource(id) ? map.getSource(id).setData(data) : map.addSource(id, { type: 'geojson', data });
     set('route', legs);
     set('done', line(this.doneKm > 0 ? segment(route, 0, this.doneKm) : []));
     if (map.getLayer('route-line')) return;
     const width = k => ['interpolate', ['linear'], ['zoom'], 5, 2 * k, 10, 3.5 * k, 15, 6 * k], layout = { 'line-join': 'round', 'line-cap': 'round' };
-    map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout, paint: { 'line-color': '#fff', 'line-width': width(1.8), 'line-opacity': 0.9 } });
-    map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout, paint: { 'line-color': ['case', ['==', ['get', 'odd'], 1], '#8f1220', '#dc2433'], 'line-width': width(1) } });
-    map.addLayer({ id: 'done-line', type: 'line', source: 'done', layout, paint: { 'line-color': '#4d5a56', 'line-width': width(1) } });
+    map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout, paint: { 'line-color': '#000', 'line-width': width(1.9) } });
+    map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout, paint: { 'line-color': ['get', 'color'], 'line-width': width(1) } });
+    map.addLayer({ id: 'done-line', type: 'line', source: 'done', layout, paint: { 'line-color': '#777', 'line-width': width(1) } });
   }
 
   setDone(km) {
@@ -122,7 +123,7 @@ export class MapView {
     this.clearMarkers();
     for (let km = 10; km < this.route.total; km += 10) { const p = pointAt(this.route, km); this.add('km' + (km % 50 ? '' : ' km50'), km, p.lat, p.lon); }
     for (const p of this.pois) this.add('poi ' + p.kind, p.kind === 'shop' ? '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0"/></svg>' : '<svg viewBox="0 0 24 24"><path d="m3 12 9-8 9 8M6 10v10h12V10"/></svg>', p.lat, p.lon, () => this.onPoi(p), p.name);
-    for (const c of this.cps) this.add('cp', c.short.replace(/[<&]/g, ''), c.lat, c.lon, () => this.onPoi({ kind: 'cp', id: c.id }), c.name);
+    this.cps.forEach((c, i) => this.add('cp', c.short.replace(/[<&]/g, ''), c.lat, c.lon, () => this.onPoi({ kind: 'cp', id: c.id }), c.name).getElement().style.setProperty('--c', LEGS[Math.max(0, i - 1)]));
     if (this.me) this.setMe(this.me);
   }
 
@@ -142,6 +143,6 @@ export class MapView {
     for (const [o, a] of segment(this.route, from, to)) { w = Math.min(w, o); e = Math.max(e, o); s = Math.min(s, a); n = Math.max(n, a); }
     return [[w, s], [e, n]];
   }
-  fit(from, to) { this.map?.fitBounds(this.bounds(from, to), { padding: 34, duration: this.eco ? 0 : 500 }); }
-  fly(lat, lon, zoom = 14) { this.map?.easeTo({ center: [lon, lat], zoom: Math.max(zoom, this.map.getZoom()), duration: this.eco ? 0 : 500 }); }
+  fit(from, to) { this.map?.fitBounds(this.bounds(from, to), { padding: 34, duration: 0 }); }
+  fly(lat, lon, zoom = 14) { this.map?.easeTo({ center: [lon, lat], zoom: Math.max(zoom, this.map.getZoom()), duration: 0 }); }
 }
