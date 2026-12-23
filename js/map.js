@@ -50,6 +50,8 @@ export class MapView {
     if (base !== 'topo') lib.accessToken = token;
     const map = new lib.Map({
       container: this.el, style: base === 'topo' ? TOPO_STYLE : BASES[base].style, maxZoom: 18, maxPitch: 70, attributionControl: false,
+      // Weniger Pixel und kein Einblenden der Kacheln sparen Akku.
+      fadeDuration: 0, ...(base === 'topo' ? { pixelRatio: Math.min(devicePixelRatio || 1, this.eco ? 1.5 : 2) } : {}),
       ...(cam || { bounds: this.bounds(0, this.route.total), fitBoundsOptions: { padding: 30 } }),
       ...(base === 'topo' ? {} : { projection: 'mercator' }),
     });
@@ -140,6 +142,6 @@ export class MapView {
     for (const [o, a] of segment(this.route, from, to)) { w = Math.min(w, o); e = Math.max(e, o); s = Math.min(s, a); n = Math.max(n, a); }
     return [[w, s], [e, n]];
   }
-  fit(from, to) { this.map?.fitBounds(this.bounds(from, to), { padding: 34, duration: 700 }); }
-  fly(lat, lon, zoom = 14) { this.map?.easeTo({ center: [lon, lat], zoom: Math.max(zoom, this.map.getZoom()), duration: 600 }); }
+  fit(from, to) { this.map?.fitBounds(this.bounds(from, to), { padding: 34, duration: this.eco ? 0 : 500 }); }
+  fly(lat, lon, zoom = 14) { this.map?.easeTo({ center: [lon, lat], zoom: Math.max(zoom, this.map.getZoom()), duration: this.eco ? 0 : 500 }); }
 }

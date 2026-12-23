@@ -21,9 +21,10 @@ export function fromLocal(s) {
   return ms;
 }
 const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-export const clock = ms => { const o = oslo(ms); return `${z(o.h)}:${z(o.mi)}`; };
-export const dayClock = ms => `${DAYS[oslo(ms).dow]} ${clock(ms)}`;
-export const dateClock = ms => { const o = oslo(ms); return `${DAYS[o.dow]} ${o.d}.${o.mo}. ${clock(ms)}`; };
+const near = ms => Math.round(ms / 60e3) * 60e3;
+export const clock = ms => { const o = oslo(near(ms)); return `${z(o.h)}:${z(o.mi)}`; };
+export const dayClock = ms => `${DAYS[oslo(near(ms)).dow]} ${clock(ms)}`;
+export const dateClock = ms => { const o = oslo(near(ms)); return `${DAYS[o.dow]} ${o.d}.${o.mo}. ${clock(ms)}`; };
 export function duration(ms) {
   const m = Math.round(Math.abs(ms) / 60e3);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + z(m % 60) : ''}`;

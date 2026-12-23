@@ -16,6 +16,8 @@ async function run(store, mode, fn) {
 export const kvGet = k => run('kv', 'readonly', s => s.get(k));
 export const kvSet = (k, v) => run('kv', 'readwrite', s => s.put(v, k));
 export const kvDel = k => run('kv', 'readwrite', s => s.delete(k));
+let saving = false; // Stromsparen: bei geladener Offline-Karte kein Netz benutzen
+export const setSaving = v => { saving = Boolean(v); };
 const getTile = k => run('tiles', 'readonly', s => s.get(k));
 const putTile = (k, v) => run('tiles', 'readwrite', s => s.put(v, k));
 export const tileKeys = async () => new Set(await run('tiles', 'readonly', s => s.getAllKeys()));
@@ -47,7 +49,7 @@ export async function topoProtocol({ url }, abort) {
   const saved = await getTile(key).catch(() => null);
   if (saved) return { data: saved };
   let failure;
-  if (navigator.onLine) {
+  if (navigator.onLine && !saving) {
     // Bei schwachem Netz nicht ewig warten.
     const wait = new AbortController(), timer = setTimeout(() => wait.abort(), 8000);
     abort.signal.addEventListener('abort', () => wait.abort());

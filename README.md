@@ -17,6 +17,14 @@ GitHub: **Settings > Pages > Deploy from a branch > main, / (root)**. Mit einem 
 
 Nach jeder Änderung in `sw.js` die `VERSION` erhöhen, sonst zeigt das Handy die alte Fassung.
 
+## Für wen
+
+Jedes Duo stellt Namen und Zielzeit beim ersten Öffnen selbst ein. Das bleibt auf dem Handy. **Keine Namen oder persönlichen Pläne in dieses Repository schreiben, es ist öffentlich.**
+
+## Plan im Duo teilen
+
+Unter **Mehr > Im Duo teilen** zeigt ein Handy einen QR-Code, das andere scannt ihn in der App. Das geht ohne Empfang. Alternativ den Link senden und in der App einfügen. Es gibt kein Konto und keinen Server, darum gleichen sich die Handys nicht von selbst ab.
+
 ## Karten
 
 | Karte | Offline | Bemerkung |
@@ -31,7 +39,7 @@ Der Mapbox-Token liegt nur auf dem Handy. **Nie einen Token in dieses Repository
 - `data/race.js`: Posten, Zeiten, Läden, Hütten, Packliste
 - Neue Route: in der App unter **Mehr > Route und Daten**, oder fest mit `python3 tools/build_route.py route.gpx "Route 2027"`
 
-Stand sind Route, Posten und Dropbags von 2025 und Cut-offs von 2023. Die App ersetzt weder Papierkarte noch Kompass.
+Stand sind Route, Posten und Dropbags von 2025 und Cut-offs von 2023 (Noresund 2025). Regeln: Reglement vom 31. März 2026. Für 2027 ist als vierter Posten Fagerheim statt Krækkja ausgeschrieben, die Route dazu fehlt noch. Die App ersetzt weder Papierkarte noch Kompass.
 
 ## Entwickeln
 
@@ -40,4 +48,4 @@ python3 -m http.server   # App lokal öffnen
 npm test                 # Rechenkern testen
 ```
 
-Kein Build-Schritt. Quellen: Route vom Veranstalter, Karten © Kartverket (CC BY 4.0), Läden und Hütten © OpenStreetMap-Mitwirkende (ODbL), Wetter MET Norway (CC BY 4.0), MapLibre GL JS (BSD-3-Clause).
+Kein Build-Schritt. Quellen: Route vom Veranstalter, Karten © Kartverket (CC BY 4.0), Läden und Hütten © OpenStreetMap-Mitwirkende (ODbL), Wetter MET Norway (CC BY 4.0), MapLibre GL JS (BSD-3-Clause), jsQR (Apache-2.0), qrcode-generator (MIT).

@@ -1,18 +1,20 @@
 import { decodeRoute, encodeRoute, parseGpx, locate, pointAt, indexAt, toGpx, utm, distM } from './route.js';
 import { schedule, etaAt, openAt, oslo, toLocal, fromLocal, clock, dayClock, dateClock, duration, HOUR } from './plan.js';
-import { CPS, SHOPS, HUTS, GEAR, BAGS, TIPS, DEFAULT_START, STAND } from '../data/race.js';
+import { CPS, SHOPS, HUTS, GEAR, BAGS, TIPS, TODO, DEFAULT_START, STAND } from '../data/race.js';
 import { MapView, BASES } from './map.js';
 import * as store from './offline.js';
+import { encodePlan, decodePlan, mergePlan } from './share.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n, d = 0) => n.toLocaleString('de-CH', { minimumFractionDigits: d, maximumFractionDigits: d });
 
 /* ---------- Zustand ---------- */
-const EMPTY = { start: DEFAULT_START, log: {}, cp: {}, fix: null, checks: {}, extra: [], notes: {}, done: {} };
+const BASE_H = CPS.reduce((n, c) => n + c.legH + c.stopH, 0); // Dauer des Standardplans
+const EMPTY = { team: '', goal: BASE_H, trial: null, start: DEFAULT_START, log: {}, cp: {}, fix: null, checks: {}, extra: [], notes: {}, done: {} };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let state = { ...structuredClone(EMPTY), ...read('obt-state', {}) };
-let prefs = { token: '', base: 'topo', ...read('obt-prefs', {}) }; // bleibt nur auf diesem Handy
+let prefs = { token: '', base: 'topo', eco: false, gps: false, welcome: false, ...read('obt-prefs', {}) }; // bleibt nur auf diesem Handy
 let weather = read('obt-weather', {});
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { toast('Speichern hat nicht geklappt, der Speicher ist voll.'); } };
 const save = () => write('obt-state', state);
@@ -23,7 +25,8 @@ let route, customRoute = false, cps, shops, huts, rows, tab = 'map', page = null
 function place(p, hint) { const l = locate(route, p.lat, p.lon, hint); return { ...p, km: l.km, off: l.off }; }
 function rebuild() {
   cps = CPS.map((c, i) => {
-    const o = state.cp[c.id] || {}, m = { ...c, ...o };
+    const o = state.cp[c.id] || {}, f = state.goal / BASE_H;
+    const m = { ...c, legH: c.legH * f, stopH: c.stopH * f, sleepH: Math.min(4, Math.round(c.sleepH * f * 4) / 4), ...o };
     const p = place(m, customRoute || o.lat != null ? null : c.km);
     return { ...p, km: i === 0 ? 0 : i === CPS.length - 1 ? route.total : p.km };
   });
@@ -74,8 +77,11 @@ function sheet(html) {
   const d = $('#sheet');
   d.innerHTML = `<button class="close" data-act="close" aria-label="Schliessen">×</button>${html}`;
   if (!d.open) d.showModal();
+  d.tabIndex = -1; d.focus();
 }
 $('#sheet').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('#sheet').addEventListener('close', () => {
+  stopScan(); if (!prefs.welcome && (!isIos || installed)) { prefs.welcome = true; savePrefs(); } });
 
 /* ---------- Karte ---------- */
 const map = new MapView($('#map'), {
@@ -83,6 +89,14 @@ const map = new MapView($('#map'), {
   onMapClick: (lat, lon) => { const l = locate(route, lat, lon, cursorKm); if (l.off < 1500) setCursor(l.km); else setCursor(null); },
   onUserMove: () => { following = false; followState(); },
 });
+const racing = () => Boolean(state.log.start?.dep) || Date.now() > startMs() - 12 * HOUR;
+/** Die Karte braucht am meisten Strom, darum startet sie erst beim ersten Öffnen. */
+let mapStarted = false;
+function startMap() {
+  if (mapStarted) return;
+  mapStarted = true;
+  showBase(prefs.token && navigator.onLine && !prefs.eco ? prefs.base : 'topo', true).then(() => map.setDone(current()?.km ?? 0));
+}
 async function showBase(base, quiet) {
   if (base !== 'topo' && !prefs.token) { sheet(tokenHtml()); return; }
   try {
@@ -100,7 +114,7 @@ function poiHtml(p) {
   if (p.kind === 'cp') {
     const i = cps.findIndex(c => c.id === p.id), c = cps[i], r = rows[i];
     return `<h2>${esc(c.name)}</h2><p class="mut">km ${num(c.km)} · ${i ? `Ankunft ${dayClock(r.arr)}` : `Start ${dateClock(r.dep)}`}${c.sleepH ? ` · ${num(c.sleepH, 1)} h Schlaf` : ''}${c.bag ? ' · Dropbag' : ''}</p>
-      ${c.stop ? `<p>${esc(c.stop)}</p>` : ''}<button class="btn" data-act="openCp" data-arg="${c.id}">Im Plan öffnen</button>`;
+      ${c.stop ? `<p>${esc(c.stop)}</p>` : ''}${racing() && i && where().at == null && where().next === i ? `<button class="btn" data-act="log" data-arg="${c.id}:arr">Einchecken</button>` : ''}<button class="btn alt" data-act="openCp" data-arg="${c.id}">Im Plan öffnen</button>`;
   }
   const t = eta(p.km);
   if (p.kind === 'hut') return `<h2>${esc(p.name)}</h2><p class="mut">Hütte · km ${num(p.km)} · ${offText(p.off)}</p><p>${esc(p.note)}</p><p class="mut">Ob offen ist, bitte vorher prüfen. Pausen nur in öffentlich zugänglichen Hütten.</p>`;
@@ -183,6 +197,7 @@ function setCursor(km) { cursorKm = km; map.setCursor(km == null ? null : pointA
 const GEO = { enableHighAccuracy: true, timeout: 30000, maximumAge: 5000 };
 const GEOERR = { 1: 'Der Standort ist nicht erlaubt. Einstellungen > Datenschutz > Ortungsdienste > Safari-Websites.', 2: 'Kein GPS-Signal. Freie Sicht zum Himmel hilft.', 3: 'GPS braucht zu lange. Bitte nochmals versuchen.' };
 let lastPos = null;
+let drawnAt = 0;
 function onPosition(p, silent) {
   const { latitude: lat, longitude: lon, accuracy } = p.coords;
   lastPos = { lat, lon, accuracy, alt: p.coords.altitude, t: Date.now() };
@@ -193,10 +208,11 @@ function onPosition(p, silent) {
   const far = l.off > 5000, warn = $('#offroute');
   warn.hidden = far || l.off <= Math.max(100, accuracy * 1.5);
   warn.textContent = `Ihr seid ${offText(l.off)}. Karte prüfen.`;
-  if (far) { if (!silent) toast(`Du bist ${num(l.off / 1000)} km von der Route entfernt. Dein Stand im Rennen bleibt unverändert.`); return; }
+  if (far) { if (!silent) toast(`Ihr seid ${num(l.off / 1000)} km von der Route entfernt. Euer Stand im Rennen bleibt unverändert.`); return; }
   state.fix = { km: l.km, t: Date.now(), off: l.off, acc: accuracy };
   save(); refresh(); map.setDone(l.km);
-  if (tab === 'map') draw();
+  if (tab === 'map' && !page) draw();
+  else if (silent && tab === 'now' && !page && !$('#sheet').open && Date.now() - drawnAt > 20000) { drawnAt = Date.now(); render(true); }
 }
 function expectedKm() {
   const now = Date.now(), i = rows.findIndex(r => r.arr > now);
@@ -207,19 +223,28 @@ function expectedKm() {
 }
 const locateOnce = () => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(p => { onPosition(p); ok(lastPos); }, e => { toast(GEOERR[e.code] || 'Standort nicht verfügbar.'); no(e); }, GEO));
 function followState() { $('#followbtn').setAttribute('aria-pressed', String(watch != null)); $('#followbtn').classList.toggle('centered', following); }
-function follow() {
-  if (watch != null && following) { navigator.geolocation.clearWatch(watch); watch = null; following = false; $('#offroute').hidden = true; followState(); toast('GPS ist aus. Das spart Akku.'); return; }
-  following = true;
-  if (watch == null) {
-    toast('GPS läuft. Nochmals tippen schaltet es aus.');
-    let first = true;
+/** GPS läuft nur, solange die App sichtbar ist. Im Hintergrund ist es immer aus. */
+function stopGps() { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; $('#offroute').hidden = true; followState(); }
+function startGps(silent) {
+  if (watch == null && navigator.geolocation) {
+    let first = !silent;
     watch = navigator.geolocation.watchPosition(p => {
       onPosition(p, !first); first = false;
-      if (following && tab === 'map') map.fly(lastPos.lat, lastPos.lon, 13);
-    }, e => { toast(GEOERR[e.code] || 'Standort nicht verfügbar.'); if (e.code === 1) { navigator.geolocation.clearWatch(watch); watch = null; following = false; followState(); } }, GEO);
-  } else if (lastPos) map.fly(lastPos.lat, lastPos.lon, 13);
+      if (following && tab === 'map') { map.fly(lastPos.lat, lastPos.lon, 13); }
+    }, e => { if (!silent || e.code === 1) toast(GEOERR[e.code] || 'Standort nicht verfügbar.'); if (e.code === 1) { prefs.gps = false; savePrefs(); following = false; stopGps(); } }, GEO);
+  }
   followState();
 }
+function follow() {
+  if (watch != null && following) { following = false; prefs.gps = false; savePrefs(); stopGps(); toast('GPS ist aus.'); return; }
+  following = true;
+  if (watch != null && lastPos) map.fly(lastPos.lat, lastPos.lon, 13);
+  else toast('GPS läuft, solange die App offen ist. Nochmals tippen schaltet es aus.');
+  prefs.gps = true; savePrefs();
+  startGps();
+}
+/** Im Rennen beim Öffnen der App von selbst orten, sobald GPS einmal eingeschaltet wurde. */
+const autoGps = () => { if (prefs.gps && racing() && !document.hidden) startGps(true); };
 
 /* ---------- Seiten ---------- */
 const card = (title, body, cls = '') => `<div class="card ${cls}">${title ? `<h2>${title}</h2>` : ''}${body}</div>`;
@@ -235,36 +260,38 @@ function strip(km) {
 }
 const PAGES = {
   now() {
-    const w = where(), now = Date.now(), start = startMs(), cur = w.cur, next = rows[w.next], racing = Boolean(state.log.start?.dep) || now >= start;
-    if (w.finished) return card('Im Ziel', `<p class="big">${duration(state.log.bergen.arr - (state.log.start?.dep ?? start))}</p><p>Oslo–Bergen, ${num(route.total)} km. Gratulation euch beiden!</p>${undo()}`);
-    let html = '';
-    if (!racing) {
-      const gear = GEAR.flatMap(([, l]) => l).filter(g => g[1]), ready = gear.filter(g => state.checks[g[0]]).length;
-      html += card('Bis zum Start', `<p class="big">${Math.ceil((start - now) / 864e5)} Tage</p><p class="mut">${dateClock(start)} (norwegische Zeit), Soria Moria</p>
-        <div class="list"><button class="row" data-act="page" data-arg="offline"><span><strong>Offline-Karte</strong><small>${tiles?.size ? `${num(tiles.size)} Kacheln gespeichert` : 'noch nicht geladen'}</small></span><i>›</i></button>
-        <button class="row" data-act="page" data-arg="gear"><span><strong>Pflichtausrüstung</strong><small>${ready} von ${gear.length} gepackt</small></span><i>›</i></button>
-        <button class="row" data-act="token"><span><strong>Mapbox</strong><small>${prefs.token ? 'verbunden' : 'Token fehlt noch'}</small></span><i>›</i></button></div>`);
+    const w = where(), now = Date.now(), start = startMs(), cur = w.cur, next = rows[w.next];
+    const trial = state.trial ? card('', '<p><strong>Testlauf.</strong> Probiert alles aus, eure echten Zeiten bleiben unberührt.</p><button class="btn alt" data-act="endTrial">Testlauf beenden</button>', 'trial') : '';
+    if (w.finished) return trial + card('Im Ziel', `<p class="big">${duration(state.log.bergen.arr - (state.log.start?.dep ?? start))}</p><p>Oslo–Bergen, ${num(route.total)} km. Gratulation${state.team ? `, ${esc(state.team)}` : ' euch beiden'}!</p>${undo()}`);
+    if (!racing()) {
+      const gear = GEAR.flatMap(([, l]) => l).filter(g => g[1]), ready = gear.filter(g => state.checks[gearKey(g)]).length;
+      return card(state.team ? esc(state.team) : 'Bis zum Start', `<p class="big">${Math.ceil((start - now) / 864e5)} Tage</p><p class="mut">Start ${dateClock(start)}, Ziel ${dateClock(rows.at(-1).pArr)}. Norwegische Zeit.</p><div class="btns"><button class="btn alt" data-act="page" data-arg="team">Duo und Zielzeit</button><button class="btn alt" data-act="page" data-arg="share">Im Duo teilen</button></div>`) +
+        card('Vor dem Rennen', TODO.map(([k, t, d]) => `<label class="check"><input type="checkbox" data-change="check" data-arg="todo:${k}" ${state.checks['todo:' + k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')) +
+        card('Vorbereiten', `<div class="list"><button class="row" data-act="page" data-arg="gear"><span><strong>Packliste</strong><small>${ready} von ${gear.length} Pflichtteilen gepackt</small></span><i>›</i></button>
+          <button class="row" data-act="page" data-arg="offline"><span><strong>Offline-Karte</strong><small>${tiles?.size ? `${num(tiles.size)} Kacheln gespeichert` : 'noch nicht geladen'}</small></span><i>›</i></button></div>`) +
+        card('Schon mal ausprobieren', '<p>Im Testlauf startet das Rennen jetzt. So seht ihr, wie Ein- und Auschecken funktioniert.</p><button class="btn" data-act="trial">Testlauf starten</button>');
     }
-    const p = pointAt(route, w.km), q = pointAt(route, next.km);
-    html += card('Euer Stand', `<p class="big">km ${num(w.km, 1)}</p>${strip(w.km)}<p class="mut">${cur ? `${cur.src}, ${dateClock(cur.t)}` : 'Noch keine Position'} · noch ${num(route.total - w.km)} km</p>
-      <div class="btns"><button class="btn" data-act="gps">Position bestimmen</button><button class="btn alt" data-act="manual">km eingeben</button></div>`);
-    const cut = cutoff(next);
-    html += card(`${w.at != null && w.at > 0 ? `In ${esc(cps[w.at].name)}, danach` : 'Nächster Posten:'} ${esc(next.name)}`,
-      facts([['Distanz', `${num(Math.max(0, next.km - w.km), 1)} km`], ['Aufstieg', `${num(q.up - p.up)} m`], ['Abstieg', `${num(q.down - p.down)} m`],
-        ['Ankunft', dayClock(next.arr)], ['Gegenüber Plan', deltaText(next.arr - next.pArr)],
-        cut && ['Puffer zum Cut-off 2023', cut - next.arr > 0 ? duration(cut - next.arr) : `<b class="tag closed">${duration(cut - next.arr)} zu spät</b>`]]) +
-      (next.leg ? `<p>${esc(next.leg)}</p>` : '') +
-      (w.at != null ? `<button class="btn" data-act="log" data-arg="${cps[w.at].id}:dep">Jetzt weiter ab ${esc(cps[w.at].name)}</button>` : `<button class="btn" data-act="log" data-arg="${next.id}:arr">Jetzt in ${esc(next.name)} angekommen</button>`) + undo());
-    if (w.at > 0) html += card('Ablauf am Posten', `<ol>${TIPS.station.map(t => `<li>${t}</li>`).join('')}</ol><p><strong>Mitnehmen pro Person:</strong> ${esc(cps[w.at].carry)}</p>`);
+    const p = pointAt(route, w.km), q = pointAt(route, next.km), cut = cutoff(next), at = w.at != null ? rows[w.at] : null;
+    let html = trial;
+    if (at && w.at > 0) html += card(`Am Posten ${esc(at.name)}`,
+      facts([['Eingecheckt', dayClock(at.arr)], ['Weiter nach Plan', dayClock(Math.max(at.arr + at.stopH * HOUR, at.arr))], ['Geplanter Schlaf', at.sleepH ? duration(at.sleepH * HOUR) : 'keiner'], at.cutH && ['Spätestens weiter', dayClock(cutoff(at))]]) +
+      `<button class="btn wide" data-act="log" data-arg="${at.id}:dep">Auschecken und weiter</button>${undo()}
+      <details class="more"><summary>Ablauf und Essen</summary><ol>${TIPS.station.map(t => `<li>${t}</li>`).join('')}</ol><p><strong>Mitnehmen pro Person:</strong> ${esc(at.carry)}</p></details>`, 'main');
+    else if (at) html += card('Bereit', `<p>Tippt beim Startschuss. Danach rechnet die App mit euren echten Zeiten.</p><button class="btn wide" data-act="log" data-arg="start:dep">Start!</button>`, 'main');
+    html += card(`${at ? 'Danach' : 'Nächster Posten'}: ${esc(next.name)}`,
+      `<p class="big">${num(Math.max(0, next.km - w.km), 1)} km</p>` + facts([['Ankunft', dayClock(next.arr)], ['Gegenüber Plan', deltaText(next.arr - next.pArr)], ['Aufstieg', `${num(q.up - p.up)} m`], ['Abstieg', `${num(q.down - p.down)} m`],
+        cut && ['Puffer zum Cut-off', cut - next.arr > 0 ? duration(cut - next.arr) : `<b class="tag closed">${duration(cut - next.arr)} zu spät</b>`]]) +
+      (at ? '' : `<button class="btn wide" data-act="log" data-arg="${next.id}:arr">${next.id === 'bergen' ? 'Im Ziel!' : `Einchecken in ${esc(next.name)}`}</button>${undo()}`) +
+      (next.leg ? `<details class="more"><summary>So ist der Abschnitt</summary><p>${esc(next.leg)}</p></details>` : ''), at ? '' : 'main');
     const shop = shops.find(s => s.plan && s.km > w.km + 0.2), hut = huts.find(h => h.km > w.km + 0.1), back = huts.filter(h => h.km <= w.km + 0.1).at(-1);
     const near = (label, s, extra = '') => s ? `<button class="row" data-act="poi" data-arg="${esc(s.id)}"><span><strong>${label}: ${esc(s.name)}</strong><small>${s.km >= w.km ? `in ${num(s.km - w.km, 1)} km, ca. ${dayClock(eta(s.km))}` : `${num(w.km - s.km, 1)} km zurück`}</small></span>${extra}</button>` : '';
-    html += card('In der Nähe', `<div class="list">${near('Essen', shop, shop && badge(openAt(shop.hours, eta(shop.km))))}${near('Hütte voraus', hut)}${near('Hütte zurück', back)}</div>`);
-    return html;
+    html += card('Wo ihr seid', `<p><strong>km ${num(w.km, 1)}</strong> von ${num(route.total)}</p>${strip(w.km)}<p class="mut">${cur ? `${cur.src}, ${dayClock(cur.t)}` : 'Noch keine Position'}</p>
+      <div class="btns"><button class="btn alt" data-act="gps">Position bestimmen</button><button class="btn alt" data-act="manual">km eingeben</button><button class="btn alt" data-act="page" data-arg="share">Im Duo teilen</button></div>`);
+    return html + card('In der Nähe', `<div class="list">${near('Essen', shop, shop && badge(openAt(shop.hours, eta(shop.km))))}${near('Hütte voraus', hut)}${near('Hütte zurück', back)}</div>`);
   },
 
   plan() {
-    return card('', `<label>Start (norwegische Zeit)<input type="datetime-local" data-change="start" value="${esc(state.start)}"></label>
-      <p class="mut">Ziel nach Plan ${dateClock(rows.at(-1).pArr)}, Prognose <strong>${dateClock(rows.at(-1).arr)}</strong> nach ${duration(rows.at(-1).arr - rows[0].dep)}. Startzeit 2027 ist noch nicht bestätigt.</p>`) +
+    return card('', `<p>Ziel in Bergen: <strong>${dateClock(rows.at(-1).arr)}</strong>, nach ${duration(rows.at(-1).arr - rows[0].dep)}</p>${lateHtml()}<button class="btn alt" data-act="page" data-arg="team">Zielzeit und Start ändern</button>`) +
       rows.map((r, i) => {
         const l = state.log[r.id] || {}, prev = rows[i - 1], last = i === rows.length - 1;
         const up = i ? pointAt(route, r.km).up - pointAt(route, prev.km).up : 0, stay = r.dep - r.arr;
@@ -272,16 +299,16 @@ const PAGES = {
           <span class="grow"><strong>${esc(r.name)}</strong><small>km ${num(r.km)}${i ? `<br>+${num(r.km - prev.km)} km, ↑ ${num(up)} m` : ''}</small></span>
           <span class="times"><strong>${dayClock(i ? r.arr : r.dep)}</strong><small>${i && !last ? `weiter ${dayClock(r.dep)}` : i ? 'Ziel' : 'Start'}</small></span></summary>
           ${i ? `<p>${esc(r.leg)}</p>` : ''}${r.stop && !last ? `<p><strong>Am Posten:</strong> ${esc(r.stop)}</p>` : ''}
-          ${facts([i && ['Nach Plan', dayClock(r.pArr)], i && ['Unterwegs', `${num(r.legH, r.legH % 1 ? 2 : 0)} h`], i && !last && ['Stopp', duration(stay)], r.sleepH && ['Schlaf', `${num(r.sleepH, 1)} h`],
-            r.cutH && ['Cut-off 2023', dayClock(cutoff(r))], !last && ['Dropbag 2025', r.bag ? 'ja' : 'nein']])}
+          ${facts([i && ['Nach Plan', dayClock(r.pArr)], i && ['Unterwegs', duration(r.legH * HOUR)], i && !last && ['Stopp', duration(stay)], r.sleepH && ['Schlaf', `${num(r.sleepH, 1)} h`],
+            r.cutH && ['Cut-off (Stand 2025)', dayClock(cutoff(r))], !last && ['Dropbag 2025', r.bag ? 'ja' : 'nein']])}
           ${r.carry ? `<p><strong>Mitnehmen pro Person:</strong> ${esc(r.carry)}</p>` : ''}
           ${customRoute && r.off > 1000 && i && !last ? `<p class="warn">Der Posten liegt ${offText(r.off)}. Koordinaten anpassen.</p>` : ''}
-          <div class="grid">${i ? `<label>Ankunft echt<input type="datetime-local" data-change="log" data-arg="${r.id}:arr" value="${l.arr ? toLocal(l.arr) : ''}"></label>` : ''}
-          ${last ? '' : `<label>Abgang echt<input type="datetime-local" data-change="log" data-arg="${r.id}:dep" value="${l.dep ? toLocal(l.dep) : ''}"></label>`}
-          ${i ? `<label>Stunden unterwegs<input type="number" inputmode="decimal" min="0.5" max="60" step="0.25" data-change="cp" data-arg="${r.id}:legH" value="${r.legH}"></label>` : ''}
-          ${i && !last ? `<label>Stunden Stopp<input type="number" inputmode="decimal" min="0" max="24" step="0.25" data-change="cp" data-arg="${r.id}:stopH" value="${r.stopH}"></label>
-          <label>davon Schlaf<input type="number" inputmode="decimal" min="0" max="24" step="0.25" data-change="cp" data-arg="${r.id}:sleepH" value="${r.sleepH}"></label>` : ''}</div>
-          <label>Notizen<textarea rows="2" data-change="note" data-arg="${r.id}">${esc(state.notes[r.id])}</textarea></label>
+          <details class="more"><summary>Zeiten und Notizen ändern</summary><div class="grid">${i ? `<label>Eingecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:arr" value="${l.arr ? toLocal(l.arr) : ''}"></label>` : ''}
+          ${last ? '' : `<label>Ausgecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:dep" value="${l.dep ? toLocal(l.dep) : ''}"></label>`}
+          ${i ? `<label>Stunden unterwegs<input type="number" inputmode="decimal" min="0.5" max="60" step="any" data-change="cp" data-arg="${r.id}:legH" value="${+r.legH.toFixed(2)}"></label>` : ''}
+          ${i && !last ? `<label>Stunden Stopp<input type="number" inputmode="decimal" min="0" max="24" step="any" data-change="cp" data-arg="${r.id}:stopH" value="${+r.stopH.toFixed(2)}"></label>
+          <label>davon Schlaf<input type="number" inputmode="decimal" min="0" max="24" step="any" data-change="cp" data-arg="${r.id}:sleepH" value="${r.sleepH}"></label>` : ''}</div>
+          <label>Notizen<textarea rows="2" data-change="note" data-arg="${r.id}">${esc(state.notes[r.id])}</textarea></label></details>
           <div class="btns">${i ? `<button class="btn alt" data-act="legMap" data-arg="${i}">Abschnitt auf der Karte</button>` : ''}${i && !last ? `<button class="btn alt" data-act="editCp" data-arg="${r.id}">Posten ändern</button>` : ''}</div></details>`;
       }).join('') + card('Wenn etwas schiefläuft', `<ul>${TIPS.planB.map(t => `<li>${t}</li>`).join('')}</ul>`);
   },
@@ -291,18 +318,39 @@ const PAGES = {
     return card('Geplante Stopps', `<p class="mut">Offen oder zu gilt für eure voraussichtliche Ankunft.</p><div class="list">${shops.filter(s => s.plan).map(item).join('')}</div>`) +
       card('Mitnehmen pro Person', `<p class="mut">Gerechnet mit 250–300 kcal pro Stunde.</p><div class="list">${cps.filter(c => c.carry).map(c => `<div class="row"><span><strong>Ab ${esc(c.name)}${c.bag ? '' : ' (kein Dropbag)'}</strong><small>${esc(c.carry)}</small></span></div>`).join('')}</div>`) +
       card('Weitere Läden', `<div class="list">${shops.filter(s => !s.plan).map(item).join('')}</div>`) +
-      card('Was erlaubt ist', `<ul class="rules">${TIPS.rules.map(([k, t]) => `<li class="${k}"><b>${{ ok: 'Ja', nein: 'Nein', frage: 'Offen' }[k]}</b>${t}</li>`).join('')}</ul><p class="mut">Reglement vom 31. März 2026. <a href="https://oslobergentrail.com/en/event_en/terms_en" target="_blank" rel="noopener">Original lesen</a></p>`) +
+      card('Regeln', `<ul class="rules">${TIPS.rules.map(([k, t]) => `<li class="${k}"><b>${{ ok: 'Ja', nein: 'Nein', frage: 'Offen' }[k]}</b>${t}</li>`).join('')}</ul><ul>${TIPS.must.map(t => `<li>${t}</li>`).join('')}</ul><p class="mut">Reglement Stand 31. März 2026. <a href="https://oslobergentrail.com/en/event_en/terms_en" target="_blank" rel="noopener">Original lesen</a></p>`) +
       card('', `<p class="mut">Öffnungszeiten: Stand Dezember 2026. Bitte im Juni 2027 nochmals prüfen.</p>`);
   },
 
   more() {
     const go = (k, t, s) => `<button class="row" data-act="page" data-arg="${k}"><span><strong>${t}</strong><small>${s}</small></span><i>›</i></button>`;
-    return card('', `<div class="list">${go('sos', 'Notfall', 'Nummern, Koordinaten, nächste Hütte')}${go('gear', 'Packliste', 'Ausrüstung und Dropbags zum Abhaken')}${go('weather', 'Wetter', 'Vorhersage pro Posten zur Ankunftszeit')}${go('offline', 'Offline-Karte', tiles?.size ? `${num(tiles.size)} Kacheln gespeichert` : 'Vor dem Rennen im WLAN laden')}${go('files', 'Route und Daten', 'GPX für die Garmin, neue Route, Sicherung')}</div>
-      <div class="list"><button class="row" data-act="token"><span><strong>Mapbox</strong><small>${prefs.token ? 'verbunden' : 'Token eintragen'}</small></span><i>›</i></button></div>`) +
+    return card('', `<div class="list">${go('sos', 'Notfall', 'Nummern, Koordinaten, nächste Hütte')}${go('gear', 'Packliste', 'Ausrüstung und Dropbags zum Abhaken')}${go('weather', 'Wetter', 'Vorhersage pro Posten zur Ankunftszeit')}${go('offline', 'Offline-Karte', tiles?.size ? `${num(tiles.size)} Kacheln gespeichert` : 'Vor dem Rennen im WLAN laden')}${go('team', 'Duo und Zielzeit', state.team ? esc(state.team) : 'Namen, Zielzeit, Start')}${go('share', 'Im Duo teilen', 'Gleicher Plan und Stand auf beiden Handys')}${go('power', 'Akku sparen', prefs.eco ? 'Stromsparmodus ist an' : 'Stromsparmodus und Tipps')}${go('files', 'Route und Daten', 'GPX für die Garmin, neue Route, Sicherung')}
+      <button class="row" data-act="token"><span><strong>Mapbox</strong><small>${prefs.token ? 'verbunden' : 'Token eintragen'}</small></span><i>›</i></button></div>`) +
       card('Links', `<div class="list"><a class="row" href="https://langtoglengelive.com/" target="_blank" rel="noopener"><span><strong>Live-Seite des Veranstalters</strong><small>Tracking, Neuigkeiten, Resultate</small></span><i>›</i></a>
       <a class="row" href="https://oslobergentrail.com/en/event_en/" target="_blank" rel="noopener"><span><strong>Oslo Bergen Trail</strong><small>Ausschreibung und Reglement</small></span><i>›</i></a></div>`) +
       card('', `<p class="mut">Route: ${esc(route.name)}, ${num(route.total)} km, ${num(route.up.at(-1))} Hm. Renndaten Stand ${STAND}. Die Route 2027 ist noch nicht veröffentlicht. Diese App ersetzt weder Papierkarte noch Kompass.</p>
       <p class="mut">Karten © Kartverket (CC BY 4.0) und Mapbox. Läden und Hütten © OpenStreetMap-Mitwirkende (ODbL). Wetter: MET Norway (CC BY 4.0).</p>`);
+  },
+
+  team() {
+    return card('Euer Duo', `<label>Namen<input data-change="team" value="${esc(state.team)}" placeholder="z. B. Kari & Ola" autocomplete="off"></label><p class="mut">Bleibt nur auf diesem Handy.</p>`) +
+      card('Zielzeit', goalHtml()) +
+      card('Start', `<label>Norwegische Zeit<input type="datetime-local" data-change="start" value="${esc(state.start)}"></label><p class="mut">2023 und 2025 war der Start am Donnerstag um 08:00. Für 2027 ist er noch nicht bestätigt.</p>`);
+  },
+
+  share() {
+    const link = shareLink();
+    return card('Vom anderen Handy übernehmen', `<p>Ihr seht danach denselben Plan und Stand. Eure Packliste bleibt persönlich.</p><button class="btn wide" data-act="scan">QR-Code scannen</button>
+        <details class="more"><summary>Link oder Code einfügen</summary><label>Aus der Nachricht kopieren<input id="code" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://… oder Code"></label><button class="btn" data-act="paste">Übernehmen</button></details>`) +
+      card('Dieses Handy zeigen', `<p>In der App des anderen Handys <strong>QR-Code scannen</strong> antippen. Das geht ohne Empfang.</p><div id="qr"></div>
+        <button class="btn alt" data-act="sendLink">Link senden</button><p class="mut">Teilt nach dem Ein- oder Auschecken nochmals, die Handys gleichen sich nicht von selbst ab. Wer den Link hat, sieht Plan, Stand und Notizen.</p>`) +
+      (link.short ? '<p class="mut">Die Notizen sind zu lang für den QR-Code, sie gehen nur über den Link mit.</p>' : '');
+  },
+
+  power() {
+    return card('Stromsparmodus', `<label class="check plain"><input type="checkbox" data-change="eco" ${prefs.eco ? 'checked' : ''}><span>Einschalten<small>Schwarzer Hintergrund, nur Topokarte, einfachere Darstellung. Ist die Offline-Karte geladen, holt die App keine Kartendaten mehr aus dem Netz.</small></span></label>
+      <p>GPS läuft nur, solange die App offen ist. Im Hintergrund braucht die App keinen Strom.</p>`) +
+      card('Akku im Rennen', `<ul>${TIPS.power.map(t => `<li>${t}</li>`).join('')}</ul>`);
   },
 
   sos() {
@@ -327,9 +375,9 @@ const PAGES = {
 
   gear() {
     const box = (key, text, extra = '') => `<label class="check"><input type="checkbox" data-change="check" data-arg="${esc(key)}" ${state.checks[key] ? 'checked' : ''}><span>${esc(text)}</span>${extra}</label>`;
-    const all = GEAR.flatMap(([, l]) => l), must = all.filter(g => g[1]), done = must.filter(g => state.checks[g[0]]).length;
+    const all = GEAR.flatMap(([, l]) => l), must = all.filter(g => g[1]), done = must.filter(g => state.checks[gearKey(g)]).length;
     return card('', `<p class="big">${done} / ${must.length}</p><p class="mut">Pflichtteile gepackt. Der Veranstalter überarbeitet die Liste für 2027 noch.</p>`) +
-      GEAR.map(([t, l]) => card(t, l.map(([n, m, s]) => box(n, n, `${m ? '<b class="tag must">Pflicht</b>' : ''}${s === 'fehlt' && !state.checks[n] ? '<b class="tag closed">kaufen</b>' : s === 'pruefen' && !state.checks[n] ? '<b class="tag soon">prüfen</b>' : ''}`)).join(''))).join('') +
+      GEAR.map(([t, l]) => card(t, l.map(g => box(gearKey(g), g[0], g[1] ? '<b class="tag must">Pflicht</b>' : '')).join(''))).join('') +
       card('Eigene Dinge', state.extra.map(n => box('x:' + n, n, `<button class="x" data-act="dropExtra" data-arg="${esc(n)}" aria-label="${esc(n)} löschen">×</button>`)).join('') + '<div class="add"><input id="extra" placeholder="Etwas hinzufügen" aria-label="Etwas hinzufügen"><button class="btn" data-act="addExtra">Hinzufügen</button></div>') +
       BAGS.map(([t, l]) => card(`Dropbag ${t}`, l.map(n => box(`${t}:${n}`, n)).join(''))).join('');
   },
@@ -356,12 +404,25 @@ const PAGES = {
       <label>Abschnitt<select id="gpxleg"><option value="0">Ganze Route</option>${cps.slice(1).map((c, i) => `<option value="${i + 1}">${esc(cps[i].name)} – ${esc(c.name)}</option>`).join('')}</select></label><button class="btn" data-act="gpx">GPX teilen</button>`) +
       card('Neue Route laden', `<p>Aktuell: <strong>${esc(route.name)}</strong>. Sobald die Route 2027 da ist, hier die GPX-Datei wählen. Kilometer, Profil und Zeiten rechnet die App neu.</p>
       <label class="btn alt file">GPX-Datei wählen<input type="file" data-change="route" accept=".gpx,application/gpx+xml,text/xml,application/xml"></label>${customRoute ? '<button class="btn alt" data-act="resetRoute">Zurück zur Route 2025</button>' : ''}`) +
-      card('Sicherung und zweites Handy', `<p>Die Datei enthält Zeiten, Häkchen und Notizen, aber nicht den Mapbox-Token. So kommt derselbe Stand auf das Handy deines Duo-Partners.</p>
+      card('Sicherung', `<p>Die Datei enthält Zeiten, Häkchen und Notizen, aber nicht den Mapbox-Token. Für dasselbe auf beiden Handys nehmt besser «Im Duo teilen».</p>
       <div class="btns"><button class="btn" data-act="backup">Sicherung teilen</button><label class="btn alt file">Sicherung laden<input type="file" data-change="restore" accept=".json,application/json"></label></div>`) +
       card('Zurücksetzen', '<p>Löscht eingeloggte Zeiten und Position, zum Beispiel nach einem Test. Plan, Packliste und Notizen bleiben.</p><button class="btn alt" data-act="resetLog">Zeiten und Position löschen</button>');
   },
 };
-const TITLES = { map: 'Oslo-Bergen', now: 'Jetzt', plan: 'Race-Plan', food: 'Essen', more: 'Mehr', sos: 'Notfall', gear: 'Packliste', weather: 'Wetter', offline: 'Offline-Karte', files: 'Route und Daten' };
+const gearKey = g => g[2] || g[0];
+const goalText = () => `<p class="big">${num(state.goal / 24, 1)} Tage</p><p class="mut">${duration(Math.round(state.goal * 2) / 2 * HOUR)}, also ${dateClock(rows.at(-1).pArr)} in Bergen. Schlaf ca. ${num(cps.reduce((n, c) => n + c.sleepH, 0))} h.</p>${lateHtml(true)}`;
+const goalHtml = () => `<div id="goaltext">${goalText()}</div><input type="range" data-input="goal" min="120" max="216" step="0.5" value="${state.goal}" aria-label="Zielzeit in Stunden"><p class="mut">Gehzeiten, Pausen und Schlaf rechnet die App auf eure Zielzeit um. Mehr als 4 h Bett pro Posten sind nicht erlaubt. Einzelne Zeiten ändert ihr im Plan.</p>`;
+/** Warnt, wenn ein Posten nach Plan oder Prognose zu spät verlassen wird. */
+function lateHtml(plan) {
+  const late = rows.filter(r => r.cutH && (plan ? r.pDep : r.dep) > cutoff(r));
+  return late.length ? `<p class="warn">Zu spät für den Cut-off: ${late.map(r => esc(r.name)).join(', ')}.</p>` : '';
+}
+function welcome(inBrowser) {
+  if (isIos && !installed && !inBrowser) return sheet(`<h2>Zuerst auf den Home-Bildschirm</h2><p>So läuft die App ohne Empfang und behält eure Daten:</p><ol><li>In Safari unten auf <strong>Teilen</strong> tippen.</li><li><strong>Zum Home-Bildschirm</strong> und <strong>Hinzufügen</strong> wählen.</li><li>Die App über das neue Symbol öffnen und dort einrichten.</li></ol><button class="btn alt" data-act="webWelcome">Nur kurz im Browser ansehen</button>`);
+  sheet(`<h2>Willkommen auf dem Weg nach Bergen</h2><label>Wer läuft?<input id="wteam" value="${esc(state.team)}" placeholder="z. B. Kari & Ola" autocomplete="off"></label>
+    <h3>Eure Zielzeit</h3>${goalHtml()}<button class="btn wide" data-act="welcomeDone">Los geht’s</button><button class="btn alt" data-act="page" data-arg="share">Plan vom anderen Handy übernehmen</button><p class="mut">Alles lässt sich später unter Mehr ändern.</p>`);
+}
+const TITLES = { map: 'Oslo-Bergen', now: 'Jetzt', plan: 'Race-Plan', food: 'Essen', more: 'Mehr', sos: 'Notfall', share: 'Im Duo teilen', gear: 'Packliste', team: 'Duo und Zielzeit', power: 'Akku sparen', weather: 'Wetter', offline: 'Offline-Karte', files: 'Route und Daten' };
 const undo = () => undoStack ? '<button class="link" data-act="undo">Letzten Eintrag rückgängig machen</button>' : '';
 let undoStack = null;
 const planCache = {};
@@ -375,10 +436,11 @@ function render(keep = false) {
   $('#subtitle').textContent = w.cur ? `km ${num(w.km)} von ${num(route.total)} · Ziel ${dayClock(rows.at(-1).arr)}` : `${num(route.total)} km · ${num(Math.round(route.up.at(-1) / 100) * 100)} Hm`;
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-current', String(b.dataset.arg === tab)));
   $('#view-map').hidden = !isMap; v.hidden = isMap;
-  if (isMap) { legChips(); map.map?.resize(); draw(); return; }
+  if (isMap) { startMap(); legChips(); map.map?.resize(); draw(); return; }
   const open = [...v.querySelectorAll('details[open]')].map(d => d.id), y = v.scrollTop;
   v.innerHTML = (page ? `<button class="back" data-act="back">‹ ${TITLES[tab]}</button>` : '') + PAGES[key]();
   if (keep) { open.forEach(id => document.getElementById(id)?.setAttribute('open', '')); v.scrollTop = y; } else v.scrollTop = 0;
+  if (page === 'share') drawQr();
 }
 
 /* ---------- Wetter ---------- */
@@ -423,8 +485,80 @@ async function startDownload(z) {
   } catch (e) { toast(e.message); }
   dl = null; lock?.release();
   tiles = await store.tileKeys().catch(() => null);
+  setEco();
   if (page === 'offline') render(true);
 }
+
+/* ---------- Im Duo teilen ---------- */
+const IDS = CPS.map(c => c.id);
+function shareLink() {
+  const url = location.origin + location.pathname + '#t=';
+  const full = url + encodePlan(state, IDS), short = full.length > 1500;
+  return { full, qr: short ? url + encodePlan(state, IDS, false) : full, short };
+}
+const libs = {};
+const lib = (name, global) => libs[name] ??= new Promise((ok, no) => {
+  const el = Object.assign(document.createElement('script'), { src: `vendor/${name}.js`, onload: () => ok(window[global]) });
+  el.onerror = () => { delete libs[name]; no(new Error('Der QR-Teil lädt nicht.')); };
+  document.head.append(el);
+});
+async function drawQr() {
+  try {
+    const q = (await lib('qrcode', 'qrcode'))(0, 'L');
+    q.addData(shareLink().qr); q.make();
+    if ($('#qr')) $('#qr').innerHTML = q.createSvgTag({ scalable: true, margin: 3, title: 'QR-Code mit Plan und Stand' });
+  } catch { if ($('#qr')) $('#qr').textContent = 'QR-Code nicht möglich. Bitte den Link senden.'; }
+}
+let scanner = null;
+function stopScan() { scanner?.getTracks().forEach(t => t.stop()); scanner = null; }
+async function scan() {
+  sheet('<h2>QR-Code scannen</h2><video id="cam" playsinline muted></video><p class="mut">Haltet die Kamera auf den Code unter «Im Duo teilen» des anderen Handys.</p>');
+  try {
+    const [read, stream] = await Promise.all([lib('jsQR', 'jsQR'), navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } })]);
+    if (!$('#cam') || !$('#sheet').open) { stream.getTracks().forEach(t => t.stop()); return; }
+    scanner = stream;
+    const v = $('#cam'), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    v.srcObject = stream; await v.play();
+    while (scanner === stream) {
+      if (v.videoWidth) {
+        const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
+        c.width = v.videoWidth * k; c.height = v.videoHeight * k;
+        g.drawImage(v, 0, 0, c.width, c.height);
+        const hit = read(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'dontInvert' });
+        if (hit && decodePlan(hit.data, IDS)) { stopScan(); return offerPlan(hit.data); }
+      }
+      await new Promise(ok => setTimeout(ok, 200));
+    }
+  } catch (e) { stopScan(); $('#sheet').close(); toast(e.name === 'NotAllowedError' ? 'Die Kamera ist nicht erlaubt. Bitte in den Einstellungen freigeben oder den Link benutzen.' : 'Die Kamera startet nicht. Bitte den Link benutzen.'); }
+}
+let incoming = null;
+function readPlan(text) {
+  const raw = decodePlan(text, IDS);
+  if (!raw) return null;
+  try { const p = cleanBackup({ app: 'obt', state: raw }); return p; } catch { return null; }
+}
+function offerPlan(text) {
+  incoming = readPlan(text);
+  if (!incoming) return toast('Darin ist kein Plan dieser App.');
+  const last = IDS.filter(id => incoming.log[id]).at(-1), name = last && (incoming.cp[last]?.name || CPS.find(c => c.id === last).name);
+  sheet(`<h2>Plan ${incoming.team ? `von ${esc(incoming.team)} ` : ''}übernehmen?</h2>${facts([['Zielzeit', `${num(incoming.goal / 24, 1)} Tage`], ['Start', dateClock(fromLocal(incoming.start))], last && ['Zuletzt', `${incoming.log[last].dep ? 'weiter ab' : 'eingecheckt in'} ${esc(name)}`]])}
+    <p>Ersetzt euren Plan auf diesem Handy. Eingecheckte Zeiten beider Handys werden zusammengeführt, die Packliste bleibt.</p><button class="btn wide" data-act="takePlan">Übernehmen</button>`);
+}
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** Links öffnen auf dem iPhone immer in Safari. Dort hat die installierte App keinen Zugriff. */
+function openLink() {
+  const text = location.hash;
+  if (!text.startsWith('#t=')) return false;
+  history.replaceState(null, '', location.pathname);
+  if (!readPlan(text)) { toast('Der Link ist unvollständig. Bitte nochmals senden lassen.'); return false; }
+  if (!isIos || installed) { offerPlan(text); return true; }
+  incoming = text;
+  sheet(`<h2>Plan für die App</h2><p>Safari und die App auf dem Home-Bildschirm speichern getrennt. So kommt der Plan in die App:</p><ol><li>Code kopieren.</li><li>App über das Symbol öffnen.</li><li>Mehr > Im Duo teilen > Link oder Code einfügen.</li></ol>
+    <button class="btn wide" data-act="copyCode">Code kopieren</button><button class="btn alt" data-act="useHere">Hier in Safari öffnen</button>${installHint}`);
+  return true;
+}
+const installHint = '<details class="more"><summary>App noch nicht auf dem Handy?</summary><p>In Safari unten auf Teilen tippen, dann «Zum Home-Bildschirm» und «Hinzufügen». Danach die App über das neue Symbol öffnen.</p></details>';
 
 /* ---------- Dateien ---------- */
 async function share(name, type, text) {
@@ -446,6 +580,8 @@ function cleanBackup(j) {
     for (const k of ['lat', 'lon', 'legH', 'stopH', 'sleepH']) if (Number.isFinite(c[k])) (out.cp[id] ??= {})[k] = c[k];
     if (typeof c.name === 'string') (out.cp[id] ??= {}).name = c.name;
   }
+  if (typeof s.team === 'string') out.team = s.team;
+  if (s.goal >= 120 && s.goal <= 224) out.goal = s.goal;
   for (const [k, v] of Object.entries(obj(s.checks))) if (v === true) out.checks[k] = true;
   for (const [k, v] of Object.entries(obj(s.notes))) if (typeof v === 'string') out.notes[k] = v;
   if (Array.isArray(s.extra)) out.extra = s.extra.filter(x => typeof x === 'string');
@@ -481,15 +617,30 @@ const ACT = {
   openCp(id) { ACT.tab('plan'); const d = document.getElementById('cp-' + id); d.open = true; d.scrollIntoView(); },
   poi(id) { const s = shops.find(x => x.id === id) || huts.find(x => x.id === id); sheet(poiHtml(s) + `<button class="btn" data-act="showPoi" data-arg="${esc(id)}">Auf der Karte zeigen</button>`); },
   showPoi(id) { const s = shops.find(x => x.id === id) || huts.find(x => x.id === id); ACT.tab('map'); map.fly(s.lat, s.lon, 14); },
-  async gps() { toast('Suche GPS …'); try { const p = await locateOnce(); if (p.off <= 5000) toast(`Position gefunden, km ${num(p.km, 1)}.`); } catch { /* Meldung kommt aus locateOnce */ } render(true); },
+  async gps() { prefs.gps = true; savePrefs(); toast('Suche GPS …'); try { const p = await locateOnce(); if (p.off <= 5000) toast(`Position gefunden, km ${num(p.km, 1)}.`); } catch { /* Meldung kommt aus locateOnce */ } render(true); },
   manual() { sheet(`<h2>Wo seid ihr?</h2><label>Kilometer auf der Route<input id="km" type="number" inputmode="decimal" min="0" max="${Math.floor(route.total)}" step="0.1" value="${where().km.toFixed(1)}"></label><button class="btn" data-act="saveKm">Übernehmen</button>`); },
+  scan,
+  paste() { offerPlan($('#code').value); },
+  sendLink() { const url = shareLink().full; if (navigator.share) navigator.share({ title: 'Oslo-Bergen-Trail: unser Plan', url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link kopiert.'), () => toast('Kopieren geht hier nicht.')); },
+  async copyCode() { try { await navigator.clipboard.writeText(incoming.slice(3)); toast('Kopiert. Jetzt die App öffnen und dort einfügen.'); } catch { toast('Kopieren geht nicht. Bitte den Link in der Nachricht gedrückt halten und kopieren.'); } },
+  useHere() { offerPlan(incoming); },
+  takePlan() {
+    const before = structuredClone(state);
+    state = mergePlan(state, incoming); incoming = null; undoStack = before;
+    prefs.welcome = true; savePrefs(); save(); cpsChanged(); map.setDone(current()?.km ?? 0);
+    $('#sheet').close(); tab = 'now'; page = null; render(); toast('Übernommen. Beide Handys zeigen jetzt dasselbe.');
+  },
+  webWelcome() { welcome(true); },
+  welcomeDone() { state.team = $('#wteam').value.trim(); prefs.welcome = true; savePrefs(); save(); $('#sheet').close(); render(true); },
+  trial() { state.trial = { start: state.start, log: state.log, fix: state.fix }; Object.assign(state, { start: toLocal(Date.now() + 60e3), log: {}, fix: null }); undoStack = null; save(); map.setDone(0); render(); },
+  endTrial() { Object.assign(state, state.trial, { trial: null }); undoStack = null; save(); refresh(); map.setDone(current()?.km ?? 0); $('#toast').hidden = true; render(); },
   saveKm() {
     const km = parseFloat($('#km').value);
     if (!(km >= 0 && km <= route.total)) return toast(`Bitte eine Zahl zwischen 0 und ${num(route.total)} eingeben.`);
     undoStack = structuredClone(state); state.fix = { km, t: Date.now(), manual: true }; save(); map.setDone(km); $('#sheet').close(); render(true);
   },
-  log(a) { const [id, k] = a.split(':'); undoStack = structuredClone(state); (state.log[id] ??= {})[k] = Date.now(); save(); refresh(); map.setDone(current().km); render(); },
-  undo() { state = undoStack; undoStack = null; save(); refresh(); map.setDone(current()?.km ?? 0); render(true); },
+  log(a) { const [id, k] = a.split(':'); undoStack = structuredClone(state); (state.log[id] ??= {})[k] = Date.now(); if (id === 'start') state.fix = null; save(); refresh(); map.setDone(current().km); $('#sheet').close(); tab = 'now'; page = null; render(); toast(`${id === 'start' ? 'Gestartet' : k === 'arr' ? 'Eingecheckt' : 'Ausgecheckt'} um ${clock(Date.now())}.`); },
+  undo() { if (!undoStack) return; $('#toast').hidden = true; state = undoStack; undoStack = null; save(); cpsChanged(); map.setDone(current()?.km ?? 0); render(true); },
   editCp(id) { const c = cps.find(x => x.id === id); sheet(`<h2>Posten ändern</h2><label>Name<input id="cpname" value="${esc(c.name)}"></label><label>Koordinaten (Breite, Länge)<input id="cppos" inputmode="text" value="${c.lat}, ${c.lon}"></label><p class="mut">Zum Beispiel, wenn 2027 Fagerheim statt Krækkja dran ist.</p><button class="btn" data-act="saveCp" data-arg="${id}">Speichern</button><button class="btn alt" data-act="resetCp" data-arg="${id}">Zurück auf 2025</button>`); },
   saveCp(id) {
     const name = $('#cpname').value.trim(), [lat, lon] = $('#cppos').value.split(/[,;\s]+/).map(Number), l = locate(route, lat, lon);
@@ -528,7 +679,16 @@ document.addEventListener('click', e => {
   if (b && !b.disabled) { if (b.closest('label')) e.preventDefault(); ACT[b.dataset.act](b.dataset.arg); }
 });
 
+function setEco() { document.documentElement.classList.toggle('eco', prefs.eco); map.eco = prefs.eco; store.setSaving(prefs.eco && tiles?.size > 2000); theme(); }
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function theme() { document.documentElement.classList.toggle('dark', prefs.eco || dark.matches); if (route && tab === 'map' && !page) draw(); }
+document.addEventListener('input', e => {
+  if (e.target.dataset?.input !== 'goal') return;
+  state.goal = +e.target.value; save(); rebuild(); $('#goaltext').innerHTML = goalText();
+});
 const CHANGE = {
+  team(v) { state.team = v.trim(); save(); },
+  async eco(v, a, el) { prefs.eco = el.checked; savePrefs(); setEco(); if (mapStarted) { map.terrain = false; await map.show('topo'); } render(true); },
   start(v) { if (fromLocal(v) != null && v) { state.start = v; save(); render(true); } },
   log(v, a) { const [id, k] = a.split(':'); const l = state.log[id] ??= {}; if (v) l[k] = fromLocal(v); else delete l[k]; if (l.arr == null && l.dep == null) delete state.log[id]; save(); refresh(); map.setDone(current()?.km ?? 0); render(true); },
   cp(v, a, el) { const [id, k] = a.split(':'), n = parseFloat(v); if (!(n >= +el.min && n <= +el.max)) { toast(`Bitte eine Zahl zwischen ${el.min} und ${el.max}.`); return render(true); } (state.cp[id] ??= {})[k] = n; save(); rebuild(); render(true); },
@@ -557,16 +717,21 @@ async function boot() {
   if (own) { route = decodeRoute(own); customRoute = true; } else route = await builtin();
   rebuild();
   win = [0, route.total];
+  if (racing()) tab = 'now';
   map.setData(route, cps, [...shops, ...huts.filter(h => !shops.some(s => s.hut === h.name))]);
   render();
-  store.tileKeys().then(k => { tiles = k; if (tab !== 'map') render(true); }).catch(() => {});
-  await showBase(prefs.token && navigator.onLine ? prefs.base : 'topo', true);
-  map.setDone(current()?.km ?? 0);
+  store.tileKeys().then(k => { tiles = k; setEco(); if (tab !== 'map') render(true); }).catch(() => {});
+  if (!openLink() && !prefs.welcome) welcome();
+  autoGps();
 }
+addEventListener('hashchange', () => route && openLink());
 addEventListener('resize', () => tab === 'map' && !page && route && draw());
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => route && draw());
-addEventListener('offline', () => { if (map.base && map.base !== 'topo') { toast('Kein Internet. Ich wechsle auf die Topokarte.'); map.show('topo'); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && route && !page && ['now', 'food'].includes(tab)) render(true); });
+dark.addEventListener('change', theme);
+addEventListener('offline', () => { if (tab === 'map' && map.base && map.base !== 'topo') { toast('Kein Internet. Ich wechsle auf die Topokarte.'); map.show('topo'); } });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && route && !page && ['now', 'food'].includes(tab)) render(true);
+  if (document.hidden) stopGps(); else if (route) { autoGps(); if (following && watch == null) startGps(true); }
+});
 setInterval(() => { if (!document.hidden && route && !page && tab === 'now' && !$('#sheet').open) render(true); }, 60000);
 
 if ('serviceWorker' in navigator) {
@@ -578,4 +743,5 @@ if ('serviceWorker' in navigator) {
     r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', ask));
   }).catch(() => {});
 }
+setEco();
 boot().catch(e => toast(`Start fehlgeschlagen: ${e.message}`));

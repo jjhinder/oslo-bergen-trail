@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decodeRoute, encodeRoute, locate, pointAt, toGpx, parseGpx, utm, segment } from '../js/route.js';
 import { schedule, etaAt, openAt, fromLocal, toLocal, dayClock, HOUR } from '../js/plan.js';
+import { encodePlan, decodePlan, mergePlan } from '../js/share.js';
 import { CPS, SHOPS, HUTS, DEFAULT_START } from '../data/race.js';
 
 const route = decodeRoute(JSON.parse(readFileSync(new URL('../data/route.json', import.meta.url))));
@@ -82,5 +83,16 @@ test('Abschnitt und Punkt', () => {
   const s = segment(route, 101, 145);
   assert.ok(s.length > 100);
   assert.equal(pointAt(route, 9999).km, route.total);
+});
+test('Plan teilen: hin, zurück und zusammenführen', () => {
+  const ids = CPS.map(c => c.id), T = 1814000000000 - 1814000000000 % 60000;
+  const a = { team: 'Åse & Ødegård', goal: 180, start: '2027-07-01T08:00', trial: null, log: { start: { dep: T }, noresund: { arr: T + HOUR } }, cp: { voss: { stopH: 6 } }, notes: { voss: 'Schuhe', org: '+47 1' }, fix: { km: 101.234, t: T }, checks: { a: true }, extra: ['x'] };
+  const link = 'Hallo https://x.y/#t=' + encodePlan(a, ids), p = decodePlan(link, ids);
+  assert.equal(p.team, a.team); assert.deepEqual(p.log, a.log); assert.deepEqual(p.cp, a.cp); assert.deepEqual(p.notes, a.notes);
+  const b = mergePlan({ ...a, team: 'alt', log: { noresund: { dep: T + 2 * HOUR } }, checks: { b: true }, fix: { km: 105, t: T + 3 * HOUR }, notes: { bergen: 'z' } }, p);
+  assert.deepEqual(b.log.noresund, { arr: T + HOUR, dep: T + 2 * HOUR }); assert.deepEqual(b.checks, { b: true }); assert.equal(b.fix.km, 105); assert.equal(b.notes.bergen, 'z');
+  const trial = { ...a, trial: { start: a.start, log: {}, fix: null }, start: '2026-01-01T00:00' };
+  assert.deepEqual(decodePlan(encodePlan(trial, ids), ids).log, {}); assert.equal(decodePlan(encodePlan(trial, ids), ids).start, a.start);
+  for (const bad of ['', 'hallo', '#t=abc', '#t=' + 'A'.repeat(50)]) assert.equal(decodePlan(bad, ids), null);
 });
 const [UTM_E, UTM_N] = [297757, 6702032];
