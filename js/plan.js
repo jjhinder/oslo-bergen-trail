@@ -38,12 +38,31 @@ function share(route, from, to, km) {
 }
 
 /**
+ * Rechnet den Standardplan auf die Zielzeit um. own: {id: {legH, stopH, sleepH}} eigene Werte.
+ * Schlaf plus die übrige Zeit am Posten ergibt den Stopp, der Rest der Zielzeit ist Gehzeit.
+ */
+export function planTimes(base, own, goal) {
+  const out = base.map(c => {
+    const o = own[c.id] || {}, sleepH = o.sleepH ?? c.sleepH;
+    return { ...c, sleepH, stopH: o.stopH ?? c.stopH - c.sleepH + sleepH, fixed: o.legH };
+  });
+  const sum = f => out.reduce((n, c) => n + f(c), 0);
+  const left = goal - sum(c => c.stopH) - sum(c => c.fixed ?? 0), free = sum(c => c.fixed == null ? c.legH : 0);
+  const f = Math.max(0.3, free ? left / free : 1);
+  return out.map(({ fixed, ...c }) => ({ ...c, legH: fixed ?? c.legH * f }));
+}
+
+/**
  * cps: [{id, km, legH, stopH, cutH}], Start zuerst, Ziel zuletzt.
  * log: {id: {arr, dep}} echte Zeiten; fix: {km, t} letzte Position.
  * Liefert pro Posten Plan (pArr, pDep) und Prognose (arr, dep).
  */
 export function schedule(route, cps, start, log = {}, fix = null, now = null) {
   const rows = [];
+  // Erster Posten, der noch vor euch liegt. Seine Ankunft kann nicht in der Vergangenheit sein.
+  const lastLog = cps.reduce((n, c, i) => log[c.id]?.arr != null || log[c.id]?.dep != null ? i : n, 0);
+  let ahead = lastLog + 1;
+  while (fix && ahead < cps.length - 1 && fix.km > cps[ahead].km + 0.3) ahead++;
   let pDep = start, dep = start;
   cps.forEach((cp, i) => {
     const last = i === cps.length - 1, l = log[cp.id] || {};
@@ -60,6 +79,7 @@ export function schedule(route, cps, start, log = {}, fix = null, now = null) {
       const live = l.arr == null && l.dep == null && fix && fix.t > dep - 6 * HOUR &&
         fix.km > prev.km + 0.3 && fix.km <= cp.km + 0.3 && !cps.slice(i).some(c => log[c.id]?.arr ?? log[c.id]?.dep);
       if (live) row.arr = fix.t + (1 - share(route, prev.km, cp.km, fix.km)) * cp.legH * HOUR;
+      if (i === ahead && now != null && now > start && l.arr == null && l.dep == null) row.arr = Math.max(row.arr, now);
       row.dep = l.dep ?? row.arr + (last ? 0 : cp.stopH * HOUR);
       if (l.arr != null && l.dep == null && !last && now != null && !fixBeyond(fix, cp, l.arr)) row.dep = Math.max(row.dep, now);
     }

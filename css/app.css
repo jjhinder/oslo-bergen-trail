@@ -158,3 +158,6 @@ dialog:focus { outline: none; }
 #qr { background: #fff; border-radius: 10px; margin: 10px auto; max-width: 340px; min-height: 120px; color: #14211d; }
 #qr svg { display: block; width: 100%; height: auto; stroke: none; }
 video { width: 100%; max-height: 50dvh; border-radius: 10px; background: #000; object-fit: cover; }
+.pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: 16px; }
+.pick:last-child { border-bottom: 0; }
+.pick select { width: 110px; margin: 0; }

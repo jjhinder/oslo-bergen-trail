@@ -23,7 +23,7 @@ Jedes Duo stellt Namen und Zielzeit beim ersten Öffnen selbst ein. Das bleibt a
 
 ## Plan im Duo teilen
 
-Unter **Mehr > Im Duo teilen** zeigt ein Handy einen QR-Code, das andere scannt ihn in der App. Das geht ohne Empfang. Alternativ den Link senden und in der App einfügen. Es gibt kein Konto und keinen Server, darum gleichen sich die Handys nicht von selbst ab.
+Unter **Mehr > Im Duo teilen** zeigt ein Handy einen QR-Code, das andere scannt ihn in der App. Das geht ohne Empfang. Alternativ den Link senden und in der App einfügen. Übernommen werden Zielzeit, Start, eigene Zeiten, Stand und Notizen, danach arbeitet jedes Handy für sich. Es gibt kein Konto und keinen Server.
 
 ## Karten
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decodeRoute, encodeRoute, locate, pointAt, toGpx, parseGpx, utm, segment } from '../js/route.js';
-import { schedule, etaAt, openAt, fromLocal, toLocal, dayClock, HOUR } from '../js/plan.js';
+import { planTimes, schedule, etaAt, openAt, fromLocal, toLocal, dayClock, HOUR } from '../js/plan.js';
 import { encodePlan, decodePlan, mergePlan } from '../js/share.js';
 import { CPS, SHOPS, HUTS, DEFAULT_START } from '../data/race.js';
 
@@ -94,5 +94,22 @@ test('Plan teilen: hin, zurück und zusammenführen', () => {
   const trial = { ...a, trial: { start: a.start, log: {}, fix: null }, start: '2026-01-01T00:00' };
   assert.deepEqual(decodePlan(encodePlan(trial, ids), ids).log, {}); assert.equal(decodePlan(encodePlan(trial, ids), ids).start, a.start);
   for (const bad of ['', 'hallo', '#t=abc', '#t=' + 'A'.repeat(50)]) assert.equal(decodePlan(bad, ids), null);
+});
+test('Zielzeit und Schlaf ergeben immer genau die Zielzeit', () => {
+  const total = l => l.reduce((n, c) => n + c.legH + c.stopH, 0), near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} statt ${b}`);
+  assert.deepEqual(planTimes(CPS, {}, 162.5).map(c => c.legH), CPS.map(c => c.legH));
+  for (const g of [120, 162.5, 192, 216]) near(total(planTimes(CPS, {}, g)), g);
+  const own = planTimes(CPS, { voss: { sleepH: 2 }, bergen: { legH: 12 }, flatvollen: { stopH: 3 } }, 180);
+  near(total(own), 180); near(own[6].stopH, 3); assert.equal(own[9].legH, 12); assert.equal(own[2].stopH, 3);
+});
+test('Verspätung ohne GPS: Ankunft liegt nie in der Vergangenheit', () => {
+  const p = schedule(route, cps, start), now = p[2].pArr + 3 * HOUR;
+  const r = schedule(route, cps, start, { noresund: { arr: p[1].pArr, dep: p[1].pDep } }, null, now);
+  assert.equal(r[2].arr, now); assert.equal(r[3].arr - r[3].pArr, 3 * HOUR);
+});
+test('Vergessenes Einchecken: Zeiten am nächsten Posten zählen trotzdem', () => {
+  const p = schedule(route, cps, start), late = p[3].pArr + HOUR;
+  const r = schedule(route, cps, start, { noresund: { arr: p[1].pArr }, vasstulan: { arr: late } }, null, late);
+  assert.equal(r[3].arr, late); assert.equal(r[4].arr - r[4].pArr, HOUR);
 });
 const [UTM_E, UTM_N] = [297757, 6702032];
