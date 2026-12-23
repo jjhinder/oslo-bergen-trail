@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { decodeRoute, encodeRoute, locate, pointAt, toGpx, parseGpx, utm, segment } from '../js/route.js';
+import { schedule, etaAt, openAt, fromLocal, toLocal, dayClock, HOUR } from '../js/plan.js';
+import { CPS, SHOPS, HUTS, DEFAULT_START } from '../data/race.js';
+
+const route = decodeRoute(JSON.parse(readFileSync(new URL('../data/route.json', import.meta.url))));
+const cps = CPS.map((c, i) => ({ ...c, km: i === 0 ? 0 : i === CPS.length - 1 ? route.total : locate(route, c.lat, c.lon, c.km).km }));
+const start = fromLocal(DEFAULT_START);
+const shop = id => SHOPS.find(s => s.id === id);
+const eta = id => { const s = shop(id); return etaAt(route, schedule(route, cps, start), locate(route, s.lat, s.lon, s.km).km); };
+
+test('Route ist 500 km lang mit gut 15000 Hm', () => {
+  assert.ok(Math.abs(route.total - 500) < 1);
+  assert.ok(route.up.at(-1) > 15000 && route.up.at(-1) < 15600, route.up.at(-1));
+});
+test('Posten, Läden und Hütten liegen an der erwarteten Stelle', () => {
+  for (const p of [...CPS.slice(1, -1), ...SHOPS.filter(s => s.lat), ...HUTS]) {
+    const l = locate(route, p.lat, p.lon, p.km);
+    assert.ok(Math.abs(l.km - p.km) < 1.5, `${p.name}: ${l.km} statt ${p.km}`);
+    assert.ok(l.off < 1000, `${p.name}: ${l.off} m`);
+  }
+});
+test('Zeitplan entspricht dem Race-Plan', () => {
+  const r = schedule(route, cps, start), at = id => dayClock(r.find(x => x.id === id).pArr);
+  assert.equal(at('noresund'), 'Fr 03:00'); assert.equal(at('vasstulan'), 'Sa 10:15'); assert.equal(at('voss'), 'Di 00:00');
+  assert.equal(at('bergen'), 'Do 02:30');
+});
+test('Ankunft an den Läden passt zum Verpflegungsplan', () => {
+  const within = (id, a, b) => { const t = eta(id); assert.ok(t >= fromLocal(a) && t <= fromLocal(b), `${id}: ${dayClock(t)}`); };
+  within('esso-sundvollen', '2027-07-01T14:00', '2027-07-01T16:30');
+  within('joker-norefjell', '2027-07-02T07:30', '2027-07-02T09:30');
+  within('joker-tunhovd', '2027-07-03T01:30', '2027-07-03T04:00');
+  within('finse-hotel', '2027-07-04T18:00', '2027-07-04T20:30');
+});
+test('Echte Ankunft verschiebt alles danach', () => {
+  const p = schedule(route, cps, start), late = p[1].pArr + 2 * HOUR;
+  const r = schedule(route, cps, start, { noresund: { arr: late } });
+  assert.equal(r[9].arr - r[9].pArr, 2 * HOUR);
+});
+test('Position unterwegs ergibt eine Prognose für den nächsten Posten', () => {
+  const p = schedule(route, cps, start), km = 60, t = etaAt(route, p, km) + HOUR;
+  const r = schedule(route, cps, start, {}, { km, t });
+  assert.ok(Math.abs(r[1].arr - r[1].pArr - HOUR) < 1000);
+  assert.ok(Math.abs(etaAt(route, r, 110) - etaAt(route, r, 110, true) - HOUR) < 1000);
+});
+test('Alte Position zählt nach dem Einloggen nicht mehr', () => {
+  const p = schedule(route, cps, start);
+  const r = schedule(route, cps, start, { noresund: { arr: p[1].pArr } }, { km: 90, t: p[1].pArr - HOUR });
+  assert.equal(r[2].arr, r[2].pArr);
+});
+test('Wer länger am Posten bleibt, kommt später weiter', () => {
+  const p = schedule(route, cps, start), now = p[1].pDep + HOUR;
+  assert.equal(schedule(route, cps, start, { noresund: { arr: p[1].pArr } }, null, now)[1].dep, now);
+});
+test('Öffnungszeiten', () => {
+  const at = (id, t) => openAt(shop(id).hours, fromLocal(t)).state;
+  assert.equal(at('esso-sundvollen', '2027-07-01T15:00'), 'open');
+  assert.equal(at('esso-sundvollen', '2027-07-01T22:30'), 'soon');
+  assert.equal(at('extra-voss', '2027-07-04T12:00'), 'closed');
+  assert.equal(at('extra-voss', '2027-07-06T06:00'), 'closed');
+  assert.equal(at('joker-tunhovd', '2027-07-03T02:00'), 'open');
+});
+test('Norwegische Zeit unabhängig vom Gerät', () => {
+  assert.equal(new Date(fromLocal('2027-07-01T08:00')).toISOString(), '2027-07-01T06:00:00.000Z');
+  assert.equal(toLocal(fromLocal('2027-01-05T23:59')), '2027-01-05T23:59');
+});
+test('GPX und Speicherformat überleben Hin und Zurück', () => {
+  const g = parseGpx(toGpx(route, 0, route.total, 'A & <B>'), 'x');
+  assert.ok(Math.abs(g.total - route.total) < 0.5);
+  assert.ok(Math.abs(decodeRoute(encodeRoute(route)).total - route.total) < 0.01);
+  assert.throws(() => parseGpx('<gpx></gpx>', 'x'));
+  assert.equal(parseGpx("<rtept lon='7' lat='60'/><rtept lon='7.1' lat='60'/>", 'x').lat.length, 2);
+});
+test('UTM für Westnorwegen', () => {
+  const u = utm(60.4039, 5.328); // Bergen, Kontrollwert mit pyproj EPSG:32632
+  assert.equal(u.zone, '32V');
+  assert.ok(Math.abs(u.e - UTM_E) < 2 && Math.abs(u.n - UTM_N) < 2, JSON.stringify(u));
+});
+test('Abschnitt und Punkt', () => {
+  const s = segment(route, 101, 145);
+  assert.ok(s.length > 100);
+  assert.equal(pointAt(route, 9999).km, route.total);
+});
+const [UTM_E, UTM_N] = [297757, 6702032];

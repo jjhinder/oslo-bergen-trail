@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Oslo-Bergen-Trail</title>
+<meta name="description" content="Karte, Race-Plan und Verpflegung für den Oslo-Bergen-Trail, auch ohne Empfang.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#17332c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Oslo-Bergen">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header>
+  <div><h1 id="title">Oslo-Bergen</h1><p id="subtitle"></p></div>
+  <button class="sos" data-act="page" data-arg="sos">SOS</button>
+</header>
+<main>
+  <section id="view-map">
+    <div id="map"></div>
+    <div class="mapbtns">
+      <button data-act="layers" aria-label="Kartenebenen"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/></svg></button>
+      <button data-act="fit" aria-label="Ganze Route zeigen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button data-act="follow" id="followbtn" aria-label="Meine Position"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    </div>
+    <div id="offroute" role="status" hidden></div>
+    <div id="profile">
+      <div id="legs" class="chips"></div>
+      <div id="readout"></div>
+      <canvas id="chart" role="img" aria-label="Höhenprofil. Zum Ablesen mit dem Finger darüberfahren."></canvas>
+    </div>
+  </section>
+  <section id="view-page" hidden></section>
+</main>
+<nav id="tabs">
+  <button data-act="tab" data-arg="map"><svg viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>Karte</button>
+  <button data-act="tab" data-arg="now"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11a7 7 0 0 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Jetzt</button>
+  <button data-act="tab" data-arg="plan"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Plan</button>
+  <button data-act="tab" data-arg="food"><svg viewBox="0 0 24 24"><path d="M6 3v7a2 2 0 0 0 4 0V3M8 12v9M17 21v-8M17 13c-2 0-3-2-3-5s1-5 3-5z"/></svg>Essen</button>
+  <button data-act="tab" data-arg="more"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Mehr</button>
+</nav>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="vendor/maplibre-gl.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
