@@ -1,7 +1,7 @@
 /* Schwarz spart Strom auf dem OLED-Display. Farbe kommt von den Etappen (LEGS in data/race.js), --leg ist die aktuelle. */
 @font-face { font-family: Anybody; src: url(../fonts/anybody.woff2) format('woff2'); font-weight: 100 900; font-stretch: 50% 150%; font-display: swap; }
 @font-face { font-family: "Schibsted Grotesk"; src: url(../fonts/schibsted-grotesk.woff2) format('woff2'); font-weight: 400 900; font-display: swap; }
-:root { color-scheme: dark; --bg: #000; --up: #1b1b1c; --ink: #fff; --mut: #b0b0b3; --rule: #333336; --leg: #ee3e2f; --open: #6fdc92; --soon: #f5c518; --closed: #ff8073;
+:root { color-scheme: dark; --bg: #000; --up: #1b1b1c; --ink: #fff; --mut: #b0b0b3; --rule: #333336; --leg: #ff2fa0; --pink: #ff2fa0; --open: #6fdc92; --soon: #f5c518; --closed: #ff8073;
   --big: Anybody, "Avenir Next Condensed", "Arial Narrow", sans-serif; }
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -39,7 +39,9 @@ section > .mut { padding: 10px 0; }
 .range { position: relative; margin: 2px -18px 0; }
 .range svg { display: block; width: 100%; height: clamp(110px, 21vh, 170px); stroke: none; }
 .range i { position: absolute; top: -4px; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; }
-.range i::before { content: ''; position: absolute; left: 0; top: 0; width: 18px; height: 12px; background: #fff; }
+.shoe { width: 44px; height: 30px; fill: var(--pink); stroke: #000; stroke-width: 1.6; stroke-linejoin: round; paint-order: stroke; overflow: visible; } .shoe .lace { fill: none; stroke: #fff; stroke-width: 1.4; }
+.range .shoe { position: absolute; left: 3px; top: -8px; width: 44px; height: 30px; } .range .end .shoe { left: auto; right: 3px; }
+.nick { margin-top: 16px; font-weight: 600; font-size: 18px; color: var(--leg); } .nick + h1 { margin-top: 0; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 16px 0; }
 .facts dt { font-size: 14px; color: var(--mut); }
 .facts dd { font-size: 21px; line-height: 1.2; font-weight: 700; }
@@ -143,7 +145,8 @@ video { display: block; width: 100%; max-height: 55dvh; margin-top: 12px; backgr
 .mk.km { pointer-events: none; z-index: 1; } .mk.km span { padding: 1px 5px; background: #000; color: #fff; font: 700 11px/1.3 system-ui; }
 [data-zoom=far] .mk.cp span { min-width: 24px; height: 22px; padding: 0 4px; font-size: 13px; border-width: 2px; }
 [data-zoom=far] .km, [data-zoom=far] .poi, [data-zoom=mid] .km:not(.km50), [data-zoom=mid] .hut { display: none; }
-.mk.me { z-index: 5; pointer-events: none; } .mk.me span { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 7px solid #000; outline: 3px solid #fff; }
+.mk.me { z-index: 5; pointer-events: none; } .mk.me span { width: 14px; height: 14px; border-radius: 50%; background: var(--pink); border: 3px solid #000; }
+.mk.me .shoe { position: absolute; bottom: 14px; left: 50%; margin-left: -28px; width: 56px; height: 38px; transform: scaleX(-1); stroke-width: 2.4; } /* Es geht nach Westen */
 .mk.cursor { z-index: 4; pointer-events: none; } .mk.cursor span { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 4px solid #000; }
 
 /* Blatt und Meldung */
