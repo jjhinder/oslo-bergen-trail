@@ -25,11 +25,20 @@ Jedes Duo stellt Namen und Zielzeit beim ersten Öffnen selbst ein. Das bleibt a
 
 Unter **Mehr > Teilen** zeigt ein Handy einen QR-Code, das andere scannt ihn in der App. Das geht ohne Empfang. Alternativ den Link senden und in der App einfügen. Übernommen werden Zielzeit, Start, eigene Zeiten, Stand und Notizen, danach arbeitet jedes Handy für sich. Es gibt kein Konto und keinen Server.
 
+## Trainingsplan
+
+Unter **Mehr > Training** lässt sich ein Wochenplan per Link laden (`#w=…`, Format in `js/share.js`). Bis zum Start zeigt **Jetzt** die aktuelle Woche zum Abhaken. Der Plan liegt nur auf dem Handy.
+
+## Zwei Strecken
+
+`js/events.js` beschreibt Oslo–Bergen (`data/race.js`) und die Hauptprobe um den Zürichsee (`data/probe.js`, Strecke des [Lake Züri 100](https://www.lz100.ch/strecke)). Wechseln geht unter **Mehr**. Zeiten, Häkchen und Offline-Karte sind getrennt.
+
 ## Karten
 
 | Karte | Offline | Bemerkung |
 |---|---|---|
 | Kartverket Topo | ja | Kacheln entlang der Route, gespeichert auf dem Handy |
+| swisstopo Landeskarte | ja | nur für die Hauptprobe |
 | Mapbox Outdoor, Satellit, 3D | nein | braucht Internet und einen eigenen Token |
 
 Der Mapbox-Token liegt nur auf dem Handy. **Nie einen Token in dieses Repository schreiben.** Im Mapbox-Konto lässt er sich auf die Adresse der App beschränken.

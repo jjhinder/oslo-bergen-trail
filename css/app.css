@@ -96,6 +96,18 @@ section > .mut { padding: 10px 0; }
 .more summary::after { content: '+'; font: 700 26px/1 var(--big); color: var(--leg); }
 .more[open] summary::after { content: '−'; }
 
+/* Training */
+.phase { font-weight: 700; font-size: 17px; color: var(--c) !important; }
+.week .link { margin-top: 6px; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 130px; }
+.bars i { flex: 1; } .bars .old { opacity: .35; } .bars .now { outline: 3px solid #fff; outline-offset: 1px; }
+.wk { padding: 0 18px; border-top: 1px solid var(--rule); }
+.wk summary { display: flex; align-items: center; justify-content: space-between; min-height: 66px; list-style: none; cursor: pointer; }
+.wk summary::-webkit-details-marker { display: none; }
+.wk summary strong, .wk summary small { display: block; } .wk summary strong { font-size: 18px; } .wk summary small { font-size: 15px; }
+.wk summary b { font: 800 27px/1 var(--big); font-stretch: 75%; }
+.wk .check:last-child { border: 0; margin-bottom: 8px; }
+
 /* Eingaben */
 label { display: block; font-size: 14px; font-weight: 600; margin-top: 12px; }
 label input:not([type=checkbox], [type=file]), select, textarea, .add input { display: block; width: 100%; min-height: 50px; margin-top: 5px; padding: 10px 12px; border: 0; border-radius: 0; background: var(--up); font-size: 17px; font-weight: 500; -webkit-appearance: none; appearance: none; }

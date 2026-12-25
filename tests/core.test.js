@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decodeRoute, encodeRoute, locate, pointAt, toGpx, parseGpx, segment } from '../js/route.js';
 import { planTimes, schedule, etaAt, openAt, fromLocal, toLocal, dayClock, HOUR } from '../js/plan.js';
-import { encodePlan, decodePlan, mergePlan } from '../js/share.js';
+import { encodePlan, decodePlan, mergePlan, encodeTraining, decodeTraining, weekAt, eventOf } from '../js/share.js';
+import * as PROBE from '../data/probe.js';
 import { CPS, SHOPS, HUTS, DEFAULT_START } from '../data/race.js';
 
 const route = decodeRoute(JSON.parse(readFileSync(new URL('../data/route.json', import.meta.url))));
@@ -106,4 +107,22 @@ test('Vergessenes Einchecken: Zeiten am nächsten Posten zählen trotzdem', () =
   const p = schedule(route, cps, start), late = p[3].pArr + HOUR;
   const r = schedule(route, cps, start, { noresund: { arr: p[1].pArr }, vasstulan: { arr: late } }, null, late);
   assert.equal(r[3].arr, late); assert.equal(r[4].arr - r[4].pArr, HOUR);
+});
+test('Trainingsplan: Link hin und zurück, Woche finden', () => {
+  const w = [['2027-01-04', 'Grundlage', 7, 45, 1200, ['Longrun 2 h', '2× Kraft']], ['2027-01-11', 'Grundlage', 7.5, 50, 1400, []]];
+  assert.deepEqual(decodeTraining('https://x.y/#w=' + encodeTraining(w)), w);
+  assert.equal(decodePlan('https://x.y/#w=' + encodeTraining(w), ['a']), null);
+  assert.deepEqual(['2027-01-03', '2027-01-04', '2027-01-10', '2027-01-11', '2027-01-17', '2027-01-18'].map(d => weekAt(w, d)), [-1, 0, 0, 1, 1, 2]);
+  assert.equal(decodeTraining('#w=' + encodeTraining([['quatsch', 1], 5])), null);
+  for (const bad of ['', '#w=abc', '#t=abc']) assert.equal(decodeTraining(bad), null);
+});
+test('Hauptprobe: Route, Posten und Standardplan passen', () => {
+  const r = decodeRoute(JSON.parse(readFileSync(new URL('../data/route-probe.json', import.meta.url))));
+  assert.ok(r.total > 105 && r.total < 108);
+  let last = 0;
+  for (const c of PROBE.CPS.slice(1, -1)) { const l = locate(r, c.lat, c.lon, c.km); assert.ok(l.off < 50 && Math.abs(l.km - c.km) < 0.5 && l.km > last, c.id); last = l.km; }
+  assert.ok(Math.abs(PROBE.CPS.reduce((n, c) => n + c.legH + c.stopH, 0) - 17) < 0.01);
+  assert.equal(PROBE.LEGS.length, PROBE.CPS.length - 1);
+  const ids = PROBE.CPS.map(c => c.id), s = { team: 'A', goal: 17, start: PROBE.DEFAULT_START, log: {}, cp: {}, notes: {}, fix: null };
+  assert.equal(eventOf('#t=' + encodePlan(s, ids, true, 'probe')), 'probe'); assert.equal(eventOf(encodePlan(s, ids)), 'obt'); assert.equal(eventOf('hallo'), null);
 });

@@ -1,7 +1,7 @@
 // Speicher auf dem Gerät (IndexedDB) und Offline-Karte von Kartverket.
 import { distM } from './route.js';
+import { EV } from './events.js';
 
-export const TOPO = 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator';
 let dbp;
 const db = () => dbp ??= new Promise((ok, no) => {
   const q = indexedDB.open('obt', 1);
@@ -18,13 +18,18 @@ export const kvSet = (k, v) => run('kv', 'readwrite', s => s.put(v, k));
 export const kvDel = k => run('kv', 'readwrite', s => s.delete(k));
 let saving = false; // Stromsparen: bei geladener Offline-Karte kein Netz benutzen
 export const setSaving = v => { saving = Boolean(v); };
-const getTile = k => run('tiles', 'readonly', s => s.get(k));
-const putTile = (k, v) => run('tiles', 'readwrite', s => s.put(v, k));
-export const tileKeys = async () => new Set(await run('tiles', 'readonly', s => s.getAllKeys()));
-export const clearTiles = () => run('tiles', 'readwrite', s => s.clear());
+const getTile = k => run('tiles', 'readonly', s => s.get(EV.tilePrefix + k));
+const putTile = (k, v) => run('tiles', 'readwrite', s => s.put(v, EV.tilePrefix + k));
+// Beide Karten liegen im selben Speicher, die Schweizer Kacheln mit Vorsilbe.
+const mine = keys => keys.filter(k => EV.tilePrefix ? k.startsWith(EV.tilePrefix) : !k.includes(':'));
+export const tileKeys = async () => new Set(mine(await run('tiles', 'readonly', s => s.getAllKeys())).map(k => k.slice(EV.tilePrefix.length)));
+export async function clearTiles() {
+  const keys = mine(await run('tiles', 'readonly', s => s.getAllKeys()));
+  return run('tiles', 'readwrite', s => { keys.forEach(k => s.delete(k)); });
+}
 
 async function fetchTile(key, signal) {
-  const r = await fetch(`${TOPO}/${key}.png`, { signal });
+  const r = await fetch(EV.map.url(...key.split('/')), { signal });
   if (!r.ok) throw Object.assign(new Error(`Kachel ${key}: ${r.status}`), { status: r.status });
   return r.arrayBuffer();
 }
@@ -34,7 +39,7 @@ async function fromParent(z, y, x) {
   for (let up = 1; up <= 5 && z - up >= 0; up++) {
     const n = 2 ** up, buf = await getTile(`${z - up}/${Math.floor(y / n)}/${Math.floor(x / n)}`);
     if (!buf) continue;
-    const img = await createImageBitmap(new Blob([buf], { type: 'image/png' }));
+    const img = await createImageBitmap(new Blob([buf]));
     const c = document.createElement('canvas'), s = img.width / n;
     c.width = c.height = 256;
     c.getContext('2d').drawImage(img, (x % n) * s, (y % n) * s, s, s, 0, 0, 256, 256);

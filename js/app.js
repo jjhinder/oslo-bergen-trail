@@ -1,23 +1,26 @@
 import { decodeRoute, encodeRoute, parseGpx, locate, pointAt, indexAt, toGpx } from './route.js';
 import { planTimes, schedule, etaAt, openAt, oslo, toLocal, fromLocal, clock, dayClock, dateClock, duration, HOUR } from './plan.js';
-import { CPS, SHOPS, HUTS, GEAR, BAGS, RULES, TODO, LEGS, PINK, DEFAULT_START, STAND } from '../data/race.js';
+import { GEAR as ALL_GEAR, PINK } from '../data/race.js';
+import { EV, EVENTS } from './events.js';
 import { MapView, BASES } from './map.js';
 import * as store from './offline.js';
-import { encodePlan, decodePlan, mergePlan } from './share.js';
+import { encodePlan, decodePlan, mergePlan, cleanTraining, decodeTraining, weekAt, eventOf } from './share.js';
 
+const { CPS, SHOPS, HUTS, BAGS, RULES, TODO, LEGS, DEFAULT_START, STAND } = EV, OBT = EV.id === 'obt';
+const GEAR = OBT ? ALL_GEAR : ALL_GEAR.map(([t, l]) => [t, l.filter(g => !g[0].startsWith('GPS-Tracker'))]);
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n, d = 0) => n.toLocaleString('de-CH', { minimumFractionDigits: d, maximumFractionDigits: d });
 
 /* ---------- Zustand ---------- */
 const BASE_H = CPS.reduce((n, c) => n + c.legH + c.stopH, 0); // Dauer des Standardplans
-const EMPTY = { team: '', goal: BASE_H, trial: null, start: DEFAULT_START, log: {}, cp: {}, fix: null, checks: {}, extra: [], notes: {}, done: {} };
+const EMPTY = { team: '', goal: BASE_H, trial: null, start: DEFAULT_START, log: {}, cp: {}, fix: null, checks: {}, extra: [], notes: {}, done: {}, training: null };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-let state = { ...structuredClone(EMPTY), ...read('obt-state', {}) };
+let state = { ...structuredClone(EMPTY), ...read(EV.stateKey, {}) };
 let prefs = { token: '', base: 'topo', gps: false, welcome: false, ...read('obt-prefs', {}) }; // bleibt nur auf diesem Handy
-let weather = read('obt-weather', {});
+let weather = read(EV.weatherKey, {});
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { toast('Speichern hat nicht geklappt, der Speicher ist voll.'); } };
-const save = () => write('obt-state', state);
+const save = () => write(EV.stateKey, state);
 const savePrefs = () => write('obt-prefs', prefs);
 
 let route, customRoute = false, cps, shops, huts, rows, tab = 'map', page = null, win = [0, 1], cursorKm = null, watch = null, following = false, dl = null, tiles = null;
@@ -45,7 +48,7 @@ function rebuild() {
 }
 function refresh() {
   rows = schedule(route, cps, startMs(), state.log, state.fix, Date.now());
-  store.setSaving(racing() && tiles?.size > 2000); // im Rennen reicht die gespeicherte Karte, das Netz bleibt still
+  store.setSaving(racing() && tiles?.size > EV.savedMap); // im Rennen reicht die gespeicherte Karte, das Netz bleibt still
 }
 const startMs = () => fromLocal(state.start) ?? fromLocal(DEFAULT_START);
 const eta = km => etaAt(route, rows, km);
@@ -118,11 +121,11 @@ async function showBase(base, quiet) {
 }
 const badge = o => `<b class="tag ${o.state}">${esc(o.text)}</b>`;
 const offText = m => m < 1000 ? `${Math.round(m / 5) * 5} m neben der Route` : `${num(m / 1000, 1)} km neben der Route`;
-const offShort = m => offText(m).replace(' neben der Route', ' abseits');
+const offShort = m => m < 20 ? 'am Weg' : offText(m).replace(' neben der Route', ' abseits');
 function poiHtml(p) {
   if (p.kind === 'cp') {
     const i = cps.findIndex(c => c.id === p.id), c = cps[i], r = rows[i];
-    return `<h2>${esc(c.name)}</h2>${facts([['Strecke', `km ${num(c.km)}`], [i ? 'Ankunft' : 'Start', i ? dayClock(r.arr) : dateClock(r.dep)], c.sleepH && ['Schlaf', `${num(c.sleepH, 1)} h`], ['Dropbag', c.bag ? 'ja' : 'nein']])}
+    return `<h2>${esc(c.name)}</h2>${facts([['Strecke', `km ${num(c.km)}`], [i ? 'Ankunft' : 'Start', i ? dayClock(r.arr) : dateClock(r.dep)], c.sleepH && ['Schlaf', `${num(c.sleepH, 1)} h`], OBT && ['Dropbag', c.bag ? 'ja' : 'nein']])}
       ${racing() && i && where().at == null && i >= where().next ? `<button class="btn wide" data-act="log" data-arg="${c.id}:arr">Einchecken</button>` : ''}<button class="btn alt" data-act="openCp" data-arg="${c.id}">Im Plan öffnen</button>`;
   }
   const t = eta(p.km);
@@ -297,19 +300,30 @@ function deltaText(ms) {
 const cutoff = r => r.cutH == null ? null : startMs() + r.cutH * HOUR;
 const packed = () => { const must = GEAR.flatMap(([, l]) => l).filter(g => g[1]); return [must.filter(g => state.checks[gearKey(g)]).length, must.length]; };
 
+const dayText = (day, add = 0) => { const d = new Date(Date.parse(day) + add * 864e5); return `${d.getUTCDate()}.${d.getUTCMonth() + 1}.`; };
+const thisWeek = () => state.training ? weekAt(state.training, toLocal(Date.now()).slice(0, 10)) : -1;
+const weekFacts = w => facts([w[2] && ['Zeit', `${num(w[2], w[2] % 1 ? 1 : 0)} h`], w[3] && ['Laufen', `${num(w[3])} km`], w[4] && ['Aufstieg', `${num(w[4])} m`]]);
+const weekUnits = w => w[5].map((u, i) => box(`tr:${w[0]}:${i}`, u)).join('');
+const phaseColor = w => LEGS[[...new Set(state.training.map(x => x[1]))].indexOf(w[1]) % LEGS.length];
+function weekHtml() {
+  const w = state.training?.[thisWeek()];
+  return w ? sect('Diese Woche', `<p class="phase" style="--c:${phaseColor(w)}">${esc(w[1])}</p>${weekFacts(w)}${weekUnits(w)}<button class="link" data-act="page" data-arg="training">Alle Wochen</button>`, 'week') : '';
+}
+
 const PAGES = {
   now() {
     const w = where(), now = Date.now(), start = startMs(), next = rows[w.next];
-    const trial = state.trial ? '<div class="trial"><strong>Testlauf</strong><button data-act="endTrial">Beenden</button></div>' : '';
-    if (w.finished) return trial + `<section class="hero"><p class="top"><span>${state.team ? `Gratulation, ${esc(state.team)}` : 'Gratulation'}</span></p><h1>Bergen</h1>${huge(duration(state.log.bergen.arr - (state.log.start?.dep ?? start)), '')}${range(0, route.total)}${undo()}</section>`;
+    const trial = (OBT ? '' : '<div class="trial"><strong>Hauptprobe</strong><button data-act="event" data-arg="obt">Zu Oslo–Bergen</button></div>') + (state.trial ? '<div class="trial"><strong>Testlauf</strong><button data-act="endTrial">Beenden</button></div>' : '');
+    if (w.finished) return trial + `<section class="hero"><p class="top"><span>${state.team ? `Gratulation, ${esc(state.team)}` : 'Gratulation'}</span></p><h1>${esc(rows.at(-1).name)}</h1>${huge(duration(state.log[rows.at(-1).id].arr - (state.log.start?.dep ?? start)), '')}${range(0, route.total)}${undo()}</section>`;
     if (!racing()) {
-      return `<section class="hero"><p class="top"><span>${state.team ? esc(state.team) : `${num(route.total)} km`}</span><span>${dateClock(start)}</span></p><h1>Oslo–Bergen</h1>${huge(Math.ceil((start - now) / 864e5), 'Tage')}${range(0, route.total)}
-        ${facts([['Zielzeit', `${num(state.goal / 24, 1)} Tage`], ['Bergen', dayClock(rows.at(-1).pArr)], ['Aufstieg', `${num(route.up.at(-1))} m`]])}</section>
+      const other = OBT ? probeInfo() : null;
+      return trial + `<section class="hero"><p class="top"><span>${state.team ? esc(state.team) : `${num(route.total)} km`}</span><span>${dateClock(start)}</span></p><h1>${EV.name}</h1>${huge(Math.ceil((start - now) / 864e5), 'Tage')}${range(0, route.total)}
+        ${facts([['Zielzeit', goalShort(state.goal)], [EV.finish, dayClock(rows.at(-1).pArr)], ['Aufstieg', `${num(route.up.at(-1))} m`]])}</section>
         <div class="duo"><button data-act="page" data-arg="team">Zielzeit</button><button data-act="page" data-arg="share">Teilen</button><button data-act="trial">Testlauf</button></div>` +
-        sect('Bis zum Start', TODO.map(([k, t, d]) => box('todo:' + k, t, d)).join(''));
+        weekHtml() + (other && other.start > now - 48 * HOUR ? sect('Hauptprobe', line('event', 'probe', EVENTS.probe.name, `${dateClock(other.start)}, ${num(EVENTS.probe.CPS.at(-1).km)} km`, `<strong>${Math.max(0, Math.ceil((other.start - now) / 864e5))} Tage</strong>`)) : '') + sect('Bis zum Start', TODO.map(([k, t, d]) => box('todo:' + k, t, d)).join(''));
     }
     const p = pointAt(route, w.km), q = pointAt(route, next.km), cut = cutoff(next), at = w.at != null ? rows[w.at] : null, from = cps[w.next - 1].km;
-    const top = `<p class="top"><span>km ${num(w.km, 1)} von ${num(route.total)}</span><span>Bergen ${dayClock(rows.at(-1).arr)}</span></p>`;
+    const top = `<p class="top"><span>km ${num(w.km, 1)} von ${num(route.total)}</span><span>${EV.finish} ${dayClock(rows.at(-1).arr)}</span></p>`;
     const ahead = facts([['Ankunft', dayClock(next.arr)], ['Plan', deltaText(next.arr - next.pArr)], ['Aufstieg', `${num(q.up - p.up)} m`],
       cut && ['Bis Cut-off 2023/25', cut > next.arr ? duration(cut - next.arr) : `<b class="tag closed">${duration(cut - next.arr)} zu spät</b>`]]);
     const dist = num(Math.max(0, next.km - w.km), 1).split('.');
@@ -318,7 +332,7 @@ const PAGES = {
       ${facts([['Eingecheckt', dayClock(at.arr)], ['Weiter um', dayClock(at.arr + at.stopH * HOUR)], ['Schlaf', at.sleepH ? duration(at.sleepH * HOUR) : 'keiner'], at.carry && ['Mitnehmen', at.carry[0] ? `${num(at.carry[0])} kcal` : 'Rest'], at.cutH && ['Cut-off 2023/25', dayClock(cutoff(at))]])}
       <button class="btn wide" data-act="log" data-arg="${at.id}:dep">Auschecken</button>${undo()}</section>`;
     html += `<section class="hero ${at && w.at > 0 ? 'then' : 'main'}">${at && w.at > 0 ? '' : top}<h1>${esc(next.name)}</h1>${huge(dist[0], (dist[1] ? '.' + dist[1] : '') + ' km')}${range(from, next.km, w.km)}${ahead}
-      ${at && w.at > 0 ? '' : at ? '<button class="btn wide" data-act="log" data-arg="start:dep">Start!</button>' : `<button class="btn wide" data-act="log" data-arg="${next.id}:arr">${next.id === 'bergen' ? 'Im Ziel!' : `Einchecken in ${esc(next.name)}`}</button>${undo()}`}</section>
+      ${at && w.at > 0 ? '' : at ? '<button class="btn wide" data-act="log" data-arg="start:dep">Start!</button>' : `<button class="btn wide" data-act="log" data-arg="${next.id}:arr">${w.next === rows.length - 1 ? 'Im Ziel!' : `Einchecken in ${esc(next.name)}`}</button>${undo()}`}</section>
       <div class="duo"><button data-act="gps">GPS</button><button data-act="manual">km eingeben</button><button data-act="page" data-arg="share">Teilen</button></div>`;
     const shop = shops.find(s => s.plan && s.km > w.km + 0.2), hut = huts.find(h => h.km > w.km + 0.1);
     const near = (s, extra = '') => s ? line('poi', s.id, esc(s.name), `in ${num(s.km - w.km, 1)} km, ${dayClock(eta(s.km))}`, extra) : '';
@@ -334,7 +348,7 @@ const PAGES = {
         <span class="line"><strong>${esc(r.name)}</strong><b>${dayClock(i ? r.arr : r.dep)}</b></span>
         <span class="line"><small>km ${num(r.km)}${i ? `, +${num(r.km - prev.km)} km, ↑ ${num(up)} m` : ''}</small><small>${i && !last ? `weiter ${dayClock(r.dep)}` : ''}</small></span></summary>
         <div class="in">${facts([i && ['Nach Plan', dayClock(r.pArr)], i && ['Unterwegs', duration(r.legH * HOUR)], i && !last && ['Stopp', duration(r.dep - r.arr)], r.sleepH && ['Schlaf', `${num(r.sleepH, 1)} h`],
-          r.cutH && ['Cut-off 2023/25', dayClock(cutoff(r))], !last && ['Dropbag 2025', r.bag ? 'ja' : 'nein'], r.carry && ['Mitnehmen', r.carry[0] ? `${num(r.carry[0])} kcal` : 'Rest']])}
+          r.cutH && ['Cut-off 2023/25', dayClock(cutoff(r))], !last && OBT && ['Dropbag 2025', r.bag ? 'ja' : 'nein'], r.carry && ['Mitnehmen', r.carry[0] ? `${num(r.carry[0])} kcal` : 'Rest']])}
         ${r.leg ? `<p>${esc(r.leg)}</p>` : ''}${r.stop ? `<p>${esc(r.stop)}</p>` : ''}
         ${customRoute && r.off > 1000 && i && !last ? `<p class="warn">Posten liegt ${offText(r.off)}.</p>` : ''}
         <details class="more"><summary>Ändern</summary><div class="grid">${i ? `<label>Eingecheckt<input type="datetime-local" data-change="log" data-arg="${r.id}:arr" value="${l.arr ? toLocal(l.arr) : ''}"></label>` : ''}
@@ -344,22 +358,32 @@ const PAGES = {
         <label>Notizen<textarea rows="2" data-change="note" data-arg="${r.id}">${esc(state.notes[r.id])}</textarea></label>
         ${i && !last ? `<button class="btn alt" data-act="editCp" data-arg="${r.id}">Posten verschieben</button>` : ''}</details>
         ${i ? `<button class="btn alt" data-act="legMap" data-arg="${i}">Auf der Karte</button>` : ''}</div></details>`;
-    }).join('') + '<section><button class="btn alt" data-act="page" data-arg="team">Zielzeit, Schlaf und Start</button></section>';
+    }).join('') + `<section><button class="btn alt" data-act="page" data-arg="team">${OBT ? 'Zielzeit, Schlaf und Start' : 'Zielzeit und Start'}</button></section>`;
   },
 
   food() {
     const w = where(), item = s => { const t = eta(s.km), gone = s.km < w.km - 0.5; return `<div class="${gone ? 'gone' : ''}">${line('poi', s.id, esc(s.name), `km ${num(s.km)}, ${offShort(s.off)}`, `<span class="right"><strong>${gone ? 'vorbei' : dayClock(t)}</strong>${gone ? '' : badge(openAt(s.hours, t))}</span>`)}</div>`; };
     return sect('Stopps', shops.filter(s => s.plan).map(item).join('')) +
-      sect('Rucksack pro Person', cps.map((c, i) => c.carry?.[0] ? `<div class="kcal" style="--c:${LEGS[i]}"><b>${num(c.carry[0])}</b><span><strong>ab ${esc(c.name)}</strong><small>${esc(c.carry[1])}</small></span></div>` : '').join('')) +
-      sect('Weitere Läden', shops.filter(s => !s.plan).map(item).join('') + '<p class="mut">Öffnungszeiten Stand Dezember 2026</p>');
+      (!OBT ? '' : sect('Rucksack pro Person', cps.map((c, i) => c.carry?.[0] ? `<div class="kcal" style="--c:${LEGS[i]}"><b>${num(c.carry[0])}</b><span><strong>ab ${esc(c.name)}</strong><small>${esc(c.carry[1])}</small></span></div>` : '').join('')) +
+      sect('Weitere Läden', shops.filter(s => !s.plan).map(item).join('') + '<p class="mut">Öffnungszeiten Stand Dezember 2026</p>'));
   },
 
   more() {
     const go = (k, t, s) => `<button class="row big" data-act="page" data-arg="${k}"><strong>${t}</strong><small>${s}</small></button>`, [n, all] = packed();
-    return `<section>${go('gear', 'Packliste', `${n} / ${all}`)}${go('weather', 'Wetter', weather.t ? dayClock(weather.t) : '')}${go('offline', 'Offline-Karte', tiles?.size ? 'geladen' : 'fehlt')}${go('team', 'Duo und Zielzeit', `${num(state.goal / 24, 1)} Tage`)}${go('share', 'Teilen', 'QR, Link')}${go('files', 'Route und Daten', 'GPX')}${go('rules', 'Regeln', '')}
+    const swap = OBT ? 'probe' : 'obt';
+    return `<section><button class="row big" data-act="event" data-arg="${swap}"><strong>${EVENTS[swap].label}</strong><small>wechseln</small></button>${go('gear', 'Packliste', `${n} / ${all}`)}${!OBT ? '' : go('training', 'Training', state.training ? (state.training[thisWeek()] ? `Woche ${thisWeek() + 1} / ${state.training.length}` : 'geladen') : 'kein Plan')}${go('weather', 'Wetter', weather.t ? dayClock(weather.t) : '')}${go('offline', 'Offline-Karte', tiles?.size ? 'geladen' : 'fehlt')}${go('team', 'Team und Zielzeit', goalShort(state.goal))}${go('share', 'Teilen', 'QR, Link')}${go('files', 'Route und Daten', 'GPX')}${OBT ? go('rules', 'Regeln', '') : ''}
       <button class="row big" data-act="token"><strong>Mapbox</strong><small>${prefs.token ? 'verbunden' : 'Token'}</small></button></section>
-      <section class="foot"><p><a href="https://langtoglengelive.com/" target="_blank" rel="noopener">Live-Tracking</a> <a href="https://oslobergentrail.com/en/event_en/" target="_blank" rel="noopener">Veranstalter</a></p>
-      <p>${esc(route.name)}, ${num(route.total)} km. Daten Stand ${STAND}. Kein Ersatz für Papierkarte und Kompass.</p><p>© Kartverket (CC BY 4.0), Mapbox, OpenStreetMap-Mitwirkende (ODbL), MET Norway (CC BY 4.0)</p></section>`;
+      <section class="foot"><p>${EV.links.map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`).join(' ')}</p>
+      <p>${esc(route.name)}, ${num(route.total)} km. Daten Stand ${STAND}. Kein Ersatz für Papierkarte und Kompass.</p><p>${EV.credits}</p></section>`;
+  },
+
+  training() {
+    const paste = `<label>Link oder Code<input id="code" autocapitalize="off" autocomplete="off" spellcheck="false"></label><button class="btn" data-act="paste">Übernehmen</button>`;
+    if (!state.training) return sect('', `<p>Trainingsplan per Link laden.</p>${paste}`);
+    const now = thisWeek(), max = Math.max(...state.training.map(w => w[2]), 1);
+    return `<section><div class="bars" aria-hidden="true">${state.training.map((w, i) => `<i class="${i < now ? 'old' : i === now ? 'now' : ''}" style="height:${Math.max(3, w[2] / max * 100)}%;background:${phaseColor(w)}"></i>`).join('')}</div></section>` +
+      state.training.map((w, i) => `<details class="wk ${i < now ? 'gone' : ''}" ${i === now ? 'open' : ''}><summary><span><strong>${dayText(w[0])} – ${dayText(w[0], 6)}</strong><small class="phase" style="--c:${phaseColor(w)}">${esc(w[1])}</small></span><b>${num(w[2], w[2] % 1 ? 1 : 0)} h</b></summary>${weekFacts(w)}${weekUnits(w)}</details>`).join('') +
+      sect('', `<details class="more"><summary>Anderen Plan laden</summary>${paste}</details><button class="btn alt" data-act="dropTraining">Plan entfernen</button>`);
   },
 
   rules() {
@@ -369,9 +393,9 @@ const PAGES = {
 
   team() {
     return sect('', goalHtml()) +
-      sect('Schlaf', cps.slice(1, -1).map(c => `<label class="pick"><span>${esc(c.name)}</span><select data-change="sleep" data-arg="${c.id}">${Array.from({ length: 9 }, (_, k) => k / 2).map(h => `<option value="${h}" ${h === Math.round(c.sleepH * 2) / 2 ? 'selected' : ''}>${h ? `${num(h, h % 1 ? 1 : 0)} h` : 'kein'}</option>`).join('')}</select></label>`).join('')) +
-      sect('Duo', `<label>Namen<input data-change="team" value="${esc(state.team)}" placeholder="Kari & Ola" autocomplete="off"></label>
-        <label>Start, norwegische Zeit (2027 noch nicht bestätigt)<input type="datetime-local" data-change="start" value="${esc(state.start)}"></label>`);
+      (!OBT ? '' : sect('Schlaf', cps.slice(1, -1).map(c => `<label class="pick"><span>${esc(c.name)}</span><select data-change="sleep" data-arg="${c.id}">${Array.from({ length: 9 }, (_, k) => k / 2).map(h => `<option value="${h}" ${h === Math.round(c.sleepH * 2) / 2 ? 'selected' : ''}>${h ? `${num(h, h % 1 ? 1 : 0)} h` : 'kein'}</option>`).join('')}</select></label>`).join(''))) +
+      sect('Team', `<label>Namen<input data-change="team" value="${esc(state.team)}" placeholder="Kari & Ola" autocomplete="off"></label>
+        <label>Start, ${EV.startNote}<input type="datetime-local" data-change="start" value="${esc(state.start)}"></label>`);
   },
 
   share() {
@@ -404,14 +428,17 @@ const PAGES = {
 
   files() {
     return sect('GPX für die Uhr', `<label>Abschnitt<select id="gpxleg"><option value="0">Ganze Route</option>${cps.slice(1).map((c, i) => `<option value="${i + 1}">${esc(cps[i].name)} – ${esc(c.name)}</option>`).join('')}</select></label><button class="btn wide" data-act="gpx">GPX teilen</button>`) +
-      sect('Neue Route', `<p>Aktuell: ${esc(route.name)}</p><label class="btn alt file">GPX wählen<input type="file" data-change="route" accept=".gpx,application/gpx+xml,text/xml,application/xml"></label>${customRoute ? '<button class="btn alt" data-act="resetRoute">Zurück zur Route 2025</button>' : ''}`) +
+      sect('Neue Route', `<p>Aktuell: ${esc(route.name)}</p><label class="btn alt file">GPX wählen<input type="file" data-change="route" accept=".gpx,application/gpx+xml,text/xml,application/xml"></label>${customRoute ? '<button class="btn alt" data-act="resetRoute">Zurück zur Originalroute</button>' : ''}`) +
       sect('Sicherung', '<button class="btn alt" data-act="backup">Sichern</button><label class="btn alt file">Laden<input type="file" data-change="restore" accept=".json,application/json"></label>') +
       sect('Zurücksetzen', '<button class="btn alt" data-act="resetLog">Zeiten und Position löschen</button>');
   },
 };
 const gearKey = g => g[2] || g[0];
-const goalText = () => `<p class="huge">${num(state.goal / 24, 1)}<small>Tage</small></p>${facts([['Bergen', dateClock(rows.at(-1).pArr)], ['Pro Tag', `${num(route.total / (state.goal / 24))} km`], ['Tempo', `${num(route.total / cps.reduce((n, c) => n + c.legH, 0), 1)} km/h`], ['Schlaf', `${num(cps.reduce((n, c) => n + c.sleepH, 0), 1)} h`]])}${lateHtml(true)}`;
-const goalHtml = () => `<div id="goaltext">${goalText()}</div><input type="range" data-input="goal" min="120" max="216" step="0.5" value="${state.goal}" aria-label="Zielzeit in Stunden">`;
+const goalShort = h => EV.days ? `${num(h / 24, 1)} Tage` : duration(h * HOUR);
+/** Start der Hauptprobe, auch wenn dort ein anderes Datum eingestellt ist. */
+const probeInfo = () => ({ start: fromLocal(read(EVENTS.probe.stateKey, {}).start || EVENTS.probe.DEFAULT_START) });
+const goalText = () => `<p class="huge">${EV.days ? num(state.goal / 24, 1) : num(state.goal, state.goal % 1 ? 2 : 0)}<small>${EV.days ? 'Tage' : 'h'}</small></p>${facts([[EV.finish, dateClock(rows.at(-1).pArr)], EV.days && ['Pro Tag', `${num(route.total / (state.goal / 24))} km`], ['Tempo', `${num(route.total / cps.reduce((n, c) => n + c.legH, 0), 1)} km/h`], EV.days && ['Schlaf', `${num(cps.reduce((n, c) => n + c.sleepH, 0), 1)} h`]])}${lateHtml(true)}`;
+const goalHtml = () => `<div id="goaltext">${goalText()}</div><input type="range" data-input="goal" min="${EV.goal[0]}" max="${EV.goal[1]}" step="${EV.goal[2]}" value="${state.goal}" aria-label="Zielzeit in Stunden">`;
 /** Warnt, wenn ein Posten nach Plan oder Prognose zu spät verlassen wird. */
 function lateHtml(plan) {
   const late = rows.filter(r => r.cutH && (plan ? r.pDep : r.dep) > cutoff(r));
@@ -419,10 +446,10 @@ function lateHtml(plan) {
 }
 function welcome(inBrowser) {
   if (isIos && !installed && !inBrowser) return sheet(`<h2>Zuerst auf den Home-Bildschirm</h2><ol><li>In Safari unten auf <strong>Teilen</strong> tippen.</li><li><strong>Zum Home-Bildschirm</strong> und <strong>Hinzufügen</strong> wählen.</li><li>Die App über das neue Symbol öffnen und dort einrichten.</li></ol><button class="btn alt" data-act="webWelcome">Nur kurz im Browser ansehen</button>`);
-  sheet(`${range(0, route.total)}<h2>Oslo–Bergen</h2><label>Wer läuft?<input id="wteam" value="${esc(state.team)}" placeholder="Kari & Ola" autocomplete="off"></label>
+  sheet(`${range(0, route.total)}<h2>${EV.name}</h2><label>Wer läuft?<input id="wteam" value="${esc(state.team)}" placeholder="Kari & Ola" autocomplete="off"></label>
     ${goalHtml()}<button class="btn wide" data-act="welcomeDone">Los geht’s</button><button class="btn alt" data-act="page" data-arg="share">Plan übernehmen</button>`);
 }
-const TITLES = { plan: 'Plan', food: 'Essen', more: 'Mehr', share: 'Teilen', gear: 'Packliste', team: 'Duo und Zielzeit', weather: 'Wetter', offline: 'Offline-Karte', files: 'Route und Daten', rules: 'Regeln' };
+const TITLES = { plan: 'Plan', food: 'Essen', more: 'Mehr', share: 'Teilen', gear: 'Packliste', team: 'Team und Zielzeit', weather: 'Wetter', offline: 'Offline-Karte', files: 'Route und Daten', rules: 'Regeln', training: 'Training' };
 const undo = () => undoStack ? '<button class="link" data-act="undo">Rückgängig</button>' : '';
 let undoStack = null;
 const planCache = {};
@@ -464,7 +491,7 @@ async function loadWeather() {
       });
     }
     weather = { t: Date.now(), cp };
-    write('obt-weather', weather);
+    write(EV.weatherKey, weather);
   } catch { toast('Wetter nicht erreichbar.'); }
   if (page === 'weather') render(true);
 }
@@ -491,8 +518,8 @@ async function startDownload(z) {
 const IDS = CPS.map(c => c.id);
 function shareLink() {
   const url = location.origin + location.pathname + '#t=';
-  const full = url + encodePlan(state, IDS), short = full.length > 1500;
-  return { full, qr: short ? url + encodePlan(state, IDS, false) : full, short };
+  const full = url + encodePlan(state, IDS, true, EV.id), short = full.length > 1500;
+  return { full, qr: short ? url + encodePlan(state, IDS, false, EV.id) : full, short };
 }
 const libs = {};
 const lib = (name, global) => libs[name] ??= new Promise((ok, no) => {
@@ -533,13 +560,22 @@ let incoming = null;
 function readPlan(text) {
   const raw = decodePlan(text, IDS);
   if (!raw) return null;
-  try { const p = cleanBackup({ app: 'obt', state: raw }); return p; } catch { return null; }
+  try { const p = cleanBackup({ app: 'obt', event: EV.id, state: raw }); return p; } catch { return null; }
 }
 function offerPlan(text) {
+  const weeks = decodeTraining(text), event = weeks ? 'obt' : eventOf(text);
+  if (event !== EV.id && EVENTS[event]) { // gehört zur anderen Strecke: dorthin wechseln und dort nochmals fragen
+    history.replaceState(null, '', location.pathname + (/#[tw]=/.test(text) ? text.slice(text.search(/#[tw]=/)) : '#t=' + text.trim()));
+    return ACT.event(event);
+  }
+  if (weeks) {
+    incoming = weeks;
+    return sheet(`<h2>Trainingsplan laden?</h2>${facts([['Von', dayText(weeks[0][0])], ['Bis', dayText(weeks.at(-1)[0], 6)], ['Wochen', weeks.length]])}<button class="btn wide" data-act="takeTraining">Übernehmen</button>`);
+  }
   incoming = readPlan(text);
   if (!incoming) return toast('Darin ist kein Plan dieser App.');
   const last = IDS.filter(id => incoming.log[id]).at(-1), name = last && (incoming.cp[last]?.name || CPS.find(c => c.id === last).name);
-  sheet(`<h2>Plan ${incoming.team ? `von ${esc(incoming.team)} ` : ''}übernehmen?</h2>${facts([['Zielzeit', `${num(incoming.goal / 24, 1)} Tage`], ['Start', dateClock(fromLocal(incoming.start))], last && ['Zuletzt', `${incoming.log[last].dep ? 'weiter ab' : 'eingecheckt in'} ${esc(name)}`]])}
+  sheet(`<h2>Plan ${incoming.team ? `von ${esc(incoming.team)} ` : ''}übernehmen?</h2>${facts([['Zielzeit', goalShort(incoming.goal)], ['Start', dateClock(fromLocal(incoming.start))], last && ['Zuletzt', `${incoming.log[last].dep ? 'weiter ab' : 'eingecheckt in'} ${esc(name)}`]])}
     <p>Ersetzt den Plan auf diesem Handy. Eingecheckte Zeiten und Packliste bleiben.</p><button class="btn wide" data-act="takePlan">Übernehmen</button>`);
 }
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -547,12 +583,13 @@ const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 /** Links öffnen auf dem iPhone immer in Safari. Dort hat die installierte App keinen Zugriff. */
 function openLink() {
   const text = location.hash;
-  if (!text.startsWith('#t=')) return false;
+  if (!/^#[tw]=/.test(text)) return false;
   history.replaceState(null, '', location.pathname);
-  if (!readPlan(text)) { toast('Der Link ist unvollständig. Bitte nochmals senden lassen.'); return false; }
+  const weeks = decodeTraining(text);
+  if (!weeks && !readPlan(text)) { toast('Der Link ist unvollständig. Bitte nochmals senden lassen.'); return false; }
   if (!isIos || installed) { offerPlan(text); return true; }
   incoming = text;
-  sheet(`<h2>Plan in die App holen</h2><ol><li>Code kopieren.</li><li>App über das Symbol öffnen.</li><li>Mehr > Teilen > Link einfügen.</li></ol>
+  sheet(`<h2>Plan in die App holen</h2><ol><li>Code kopieren.</li><li>App über das Symbol öffnen.</li><li>Mehr > ${weeks ? 'Training' : 'Teilen > Link einfügen'}.</li></ol>
     <button class="btn wide" data-act="copyCode">Code kopieren</button><button class="btn alt" data-act="useHere">Hier in Safari öffnen</button>${installHint}`);
   return true;
 }
@@ -569,7 +606,7 @@ async function share(name, type, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 function cleanBackup(j) {
-  if (!j || j.app !== 'obt' || typeof j.state !== 'object' || !j.state) throw new Error();
+  if (!j || j.app !== 'obt' || (j.event ?? 'obt') !== EV.id || typeof j.state !== 'object' || !j.state) throw new Error();
   const s = j.state, out = structuredClone(EMPTY), obj = o => o && typeof o === 'object' && !Array.isArray(o) ? o : {}, ids = CPS.map(c => c.id);
   if (typeof s.start === 'string' && fromLocal(s.start) != null) out.start = s.start.slice(0, 16);
   for (const id of ids) {
@@ -579,9 +616,10 @@ function cleanBackup(j) {
     if (typeof c.name === 'string') (out.cp[id] ??= {}).name = c.name;
   }
   if (typeof s.team === 'string') out.team = s.team;
-  if (s.goal >= 120 && s.goal <= 224) out.goal = s.goal;
+  if (s.goal >= EV.goal[0] && s.goal <= EV.goal[1] + 8) out.goal = s.goal;
   for (const [k, v] of Object.entries(obj(s.checks))) if (v === true) out.checks[k] = true;
   for (const [k, v] of Object.entries(obj(s.notes))) if (typeof v === 'string') out.notes[k] = v;
+  out.training = cleanTraining(s.training);
   if (Array.isArray(s.extra)) out.extra = s.extra.filter(x => typeof x === 'string');
   if (Number.isFinite(s.fix?.km) && Number.isFinite(s.fix?.t)) out.fix = { km: s.fix.km, t: s.fix.t, manual: true };
   return out;
@@ -594,6 +632,7 @@ const ACT = {
   tab(a) { tab = a; page = null; $('#sheet').close(); render(); },
   page(a) { page = a; if (tab === 'map') tab = 'more'; $('#sheet').close(); render(); if (a === 'weather') loadWeather(); },
   back() { page = null; render(); },
+  event(id) { prefs.event = id; savePrefs(); location.reload(); },
   close() { $('#sheet').close(); },
   layers() { sheet(layersHtml()); },
   token() { sheet(tokenHtml()); },
@@ -618,8 +657,8 @@ const ACT = {
   manual() { sheet(`<h2>Wo seid ihr?</h2><label>Kilometer auf der Route<input id="km" type="number" inputmode="decimal" min="0" max="${Math.floor(route.total)}" step="0.1" value="${where().km.toFixed(1)}"></label><button class="btn" data-act="saveKm">Übernehmen</button>`); },
   scan,
   paste() { offerPlan($('#code').value); },
-  sendLink() { const url = shareLink().full; if (navigator.share) navigator.share({ title: 'Oslo-Bergen-Trail: unser Plan', url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link kopiert.'), () => toast('Kopieren geht hier nicht.')); },
-  async copyCode() { try { await navigator.clipboard.writeText(incoming.slice(3)); toast('Kopiert. Jetzt die App öffnen und dort einfügen.'); } catch { toast('Kopieren geht nicht. Bitte den Link in der Nachricht gedrückt halten und kopieren.'); } },
+  sendLink() { const url = shareLink().full; if (navigator.share) navigator.share({ title: `${EV.name}: unser Plan`, url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link kopiert.'), () => toast('Kopieren geht hier nicht.')); },
+  async copyCode() { try { await navigator.clipboard.writeText(incoming.replace(/^#t=/, '')); toast('Kopiert. Jetzt die App öffnen und dort einfügen.'); } catch { toast('Kopieren geht nicht. Bitte den Link in der Nachricht gedrückt halten und kopieren.'); } },
   useHere() { offerPlan(incoming); },
   takePlan() {
     const before = structuredClone(state);
@@ -627,6 +666,11 @@ const ACT = {
     prefs.welcome = true; savePrefs(); save(); cpsChanged(); map.setDone(current()?.km ?? 0);
     $('#sheet').close(); tab = 'now'; page = null; render(); toast('Plan übernommen.');
   },
+  takeTraining() {
+    state.training = incoming; incoming = null; prefs.welcome = true; savePrefs(); save();
+    $('#sheet').close(); tab = racing() ? 'more' : 'now'; page = racing() ? 'training' : null; render(); toast('Trainingsplan geladen.');
+  },
+  dropTraining() { state.training = null; for (const k in state.checks) if (k.startsWith('tr:')) delete state.checks[k]; save(); render(); },
   webWelcome() { welcome(true); },
   welcomeDone() { state.team = $('#wteam').value.trim(); prefs.welcome = true; savePrefs(); save(); $('#sheet').close(); render(true); },
   trial() { state.trial = { start: state.start, log: state.log, fix: state.fix }; Object.assign(state, { start: toLocal(Date.now()), log: {}, fix: null }); undoStack = null; save(); map.setDone(0); render(); },
@@ -638,7 +682,7 @@ const ACT = {
   },
   log(a) { const [id, k] = a.split(':'); undoStack = structuredClone(state); (state.log[id] ??= {})[k] = id === 'start' ? startMs() : Date.now(); if (id === 'start') state.fix = null; save(); refresh(); map.setDone(current().km); $('#sheet').close(); tab = 'now'; page = null; render(); toast(`${id === 'start' ? 'Gestartet' : k === 'arr' ? 'Eingecheckt' : 'Ausgecheckt'} um ${clock(state.log[id][k])}.`); },
   undo() { if (!undoStack) return; $('#toast').hidden = true; state = undoStack; undoStack = null; save(); cpsChanged(); map.setDone(current()?.km ?? 0); render(true); },
-  editCp(id) { const c = cps.find(x => x.id === id); sheet(`<h2>Posten ändern</h2><label>Name<input id="cpname" value="${esc(c.name)}"></label><label>Koordinaten (Breite, Länge)<input id="cppos" inputmode="text" value="${c.lat}, ${c.lon}"></label><button class="btn" data-act="saveCp" data-arg="${id}">Speichern</button><button class="btn alt" data-act="resetCp" data-arg="${id}">Zurück auf 2025</button>`); },
+  editCp(id) { const c = cps.find(x => x.id === id); sheet(`<h2>Posten ändern</h2><label>Name<input id="cpname" value="${esc(c.name)}"></label><label>Koordinaten (Breite, Länge)<input id="cppos" inputmode="text" value="${c.lat}, ${c.lon}"></label><button class="btn" data-act="saveCp" data-arg="${id}">Speichern</button><button class="btn alt" data-act="resetCp" data-arg="${id}">Zurücksetzen</button>`); },
   saveCp(id) {
     const name = $('#cpname').value.trim(), [lat, lon] = $('#cppos').value.split(/[,;\s]+/).map(Number), l = locate(route, lat, lon);
     if (!name || !Number.isFinite(l.km)) return toast('Bitte Name und Koordinaten wie 60.4513, 7.7133 eingeben.');
@@ -658,12 +702,12 @@ const ACT = {
   clearTiles() { sheet('<h2>Gespeicherte Karte löschen?</h2><button class="btn danger" data-act="clearTilesYes">Löschen</button>'); },
   async clearTilesYes() { await store.clearTiles(); tiles = new Set(); $('#sheet').close(); render(true); },
   gpx() {
-    const i = +$('#gpxleg').value, from = i ? cps[i - 1] : cps[0], to = i ? cps[i] : cps.at(-1), name = i ? `OBT ${i} ${from.name}-${to.name}` : 'Oslo-Bergen-Trail';
+    const i = +$('#gpxleg').value, from = i ? cps[i - 1] : cps[0], to = i ? cps[i] : cps.at(-1), name = i ? `${OBT ? 'OBT' : 'Probe'} ${i} ${from.name}-${to.name}` : OBT ? 'Oslo-Bergen-Trail' : 'Hauptprobe';
     const wp = [...cps, ...shops.filter(s => s.plan)].filter(c => c.km >= from.km - 0.01 && c.km <= to.km + 0.01).map(c => ({ name: c.name, lat: c.lat, lon: c.lon }));
     share(name.replace(/[^\w-]+/g, '-') + '.gpx', 'application/gpx+xml', toGpx(route, from.km, to.km, name, wp));
   },
-  backup() { share('oslo-bergen-sicherung.json', 'application/json', JSON.stringify({ app: 'obt', state })); },
-  async resetRoute() { await store.kvDel('route'); route = await builtin(); customRoute = false; routeChanged(); render(true); },
+  backup() { share(`${EV.id === 'obt' ? 'oslo-bergen' : 'hauptprobe'}-sicherung.json`, 'application/json', JSON.stringify({ app: 'obt', event: EV.id, state })); },
+  async resetRoute() { await store.kvDel(EV.routeKey); route = await builtin(); customRoute = false; routeChanged(); render(true); },
   resetLog() { sheet('<h2>Zeiten und Position löschen?</h2><button class="btn danger" data-act="resetLogYes">Löschen</button>'); },
   resetLogYes() { state.log = {}; state.fix = null; undoStack = null; save(); map.setDone(0); $('#sheet').close(); render(true); toast('Gelöscht.'); },
   update() { navigator.serviceWorker.getRegistration().then(r => r?.waiting?.postMessage('skip')); },
@@ -705,7 +749,7 @@ const CHANGE = {
     try {
       const r = parseGpx(await f.text(), f.name.replace(/\.gpx$/i, ''));
       if (r.total < 50) throw new Error('Diese Route ist kürzer als 50 km.');
-      await store.kvSet('route', encodeRoute(r));
+      await store.kvSet(EV.routeKey, encodeRoute(r));
       route = r; customRoute = true; routeChanged(); render(true); toast(`Route geladen: ${num(r.total)} km. Prüft die Posten im Plan und ladet die Offline-Karte neu.`);
     } catch (e) { toast(e.message || 'Die Datei lässt sich nicht lesen.'); }
   },
@@ -717,13 +761,13 @@ const CHANGE = {
 document.addEventListener('change', e => { const c = e.target.dataset?.change; if (c) CHANGE[c](e.target.value, e.target.dataset.arg, e.target); });
 
 /* ---------- Start ---------- */
-const builtin = async () => decodeRoute(await (await fetch('data/route.json')).json());
+const builtin = async () => decodeRoute(await (await fetch(EV.file)).json());
 async function boot() {
-  const own = await store.kvGet('route').catch(() => null);
+  const own = await store.kvGet(EV.routeKey).catch(() => null);
   if (own) { route = decodeRoute(own); customRoute = true; } else route = await builtin();
   rebuild();
   win = [0, route.total];
-  if (racing()) tab = 'now';
+  if (racing() || !OBT) tab = 'now';
   map.setData(route, cps, [...shops, ...huts.filter(h => !shops.some(s => s.hut === h.name))]);
   render();
   store.tileKeys().then(k => { tiles = k; refresh(); if (tab !== 'map') render(true); }).catch(() => {});

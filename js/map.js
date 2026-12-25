@@ -1,17 +1,18 @@
 // Karte: MapLibre mit norwegischer Topokarte (offline) oder Mapbox GL JS (online, mit Token).
 import { segment, pointAt } from './route.js';
 import { topoProtocol } from './offline.js';
-import { LEGS } from '../data/race.js';
+import { EV } from './events.js';
+const { LEGS } = EV;
 
 const MAPBOX = 'https://api.mapbox.com/mapbox-gl-js/v3.37.1/mapbox-gl';
 export const BASES = {
-  topo: { name: 'Topokarte Norwegen', info: 'Kartverket, auch offline' },
+  topo: EV.map,
   outdoors: { name: 'Mapbox Outdoor', info: 'nur online', style: 'mapbox://styles/mapbox/outdoors-v12' },
   satellite: { name: 'Mapbox Satellit', info: 'nur online', style: 'mapbox://styles/mapbox/satellite-streets-v12' },
 };
 const TOPO_STYLE = {
   version: 8,
-  sources: { topo: { type: 'raster', tiles: ['topo://{z}/{y}/{x}'], tileSize: 256, minzoom: 3, maxzoom: 17, attribution: '© <a href="https://www.kartverket.no">Kartverket</a>' } },
+  sources: { topo: { type: 'raster', tiles: ['topo://{z}/{y}/{x}'], tileSize: 256, minzoom: 3, maxzoom: 17, attribution: EV.map.credit } },
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe6dc' } }, { id: 'topo', type: 'raster', source: 'topo', paint: { 'raster-saturation': -0.4 } }],
 };
 maplibregl.addProtocol('topo', topoProtocol);
